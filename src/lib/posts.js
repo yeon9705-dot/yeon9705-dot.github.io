@@ -37,9 +37,19 @@ export function thumbnail(html) {
   return m ? m[1] : null
 }
 
-// 본문 요약 (태그 제거)
+// 본문 글자만 (script·style 내용과 태그 제거)
+export function plainText(html) {
+  return String(html || '')
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+// 본문 요약
 export function excerpt(html, n = 90) {
-  const t = String(html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+  const t = plainText(html)
   return t.length > n ? `${t.slice(0, n)}…` : t
 }
 

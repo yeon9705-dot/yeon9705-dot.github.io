@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "id": "sample",
+    "title": "261130 샘플 글: 표·코드·수식·사진",
+    "category": "연구 노트",
+    "tags": [
+      "샘플",
+      "확인용"
+    ],
+    "createdAt": "2026-11-30T09:00:00.000Z",
+    "updatedAt": "2026-11-30T09:00:00.000Z",
+    "draft": false,
+    "isPublic": true,
+    "html": "<p>이 글은 사이트 기능을 확인하려고 만든 <strong>샘플 글</strong>이에요. 표, 코드, 수식, 사진이 들어 있어요.</p>\n<h2>1. 표</h2>\n<table><thead><tr><th>항목</th><th>값</th><th>단위</th></tr></thead><tbody><tr><td>주파수</td><td>10</td><td>GHz</td></tr><tr><td>파장</td><td>3</td><td>cm</td></tr><tr><td>스캔 간격</td><td>λ/6</td><td>-</td></tr></tbody></table>\n<h2>2. 코드</h2>\n<pre><code>def hello(name):\n    for i in range(3):\n        print(f\"안녕, {name}! {i}\")\n</code></pre>\n<h2>3. 수식</h2>\n<p>인라인 수식 <span data-type=\"math-inline\" data-latex=\"E = mc^2\"></span> 과 파장 <span data-type=\"math-inline\" data-latex=\"\\lambda = c/f\"></span> 이에요.</p>\n<div data-type=\"math-block\" data-latex=\"\\nabla \\times \\mathbf{E} = -\\frac{\\partial \\mathbf{B}}{\\partial t}\"></div>\n<h3>3.1 행렬</h3>\n<div data-type=\"math-block\" data-latex=\"A = \\begin{pmatrix} a &amp; b \\\\ c &amp; d \\end{pmatrix}\"></div>\n<h2>4. 사진</h2>\n<p>큰 사진(2400×1600)이에요. 누르면 확대 보기가 열려요.</p>\n<p><img data-type=\"figure\" src=\"/journal/images/sample-1.png\" style=\"width:100%\"></p>\n<h3>4.1 나란히 두 장</h3>\n<p style=\"text-align:center\"><img data-type=\"figure\" src=\"/journal/images/sample-2.png\" style=\"width:49%\"> <img data-type=\"figure\" src=\"/journal/images/sample-3.png\" style=\"width:49%\"></p>\n<h2>5. 기타</h2>\n<p><span style=\"color: rgb(0, 0, 0)\">검은색으로 지정한 글자</span>는 다크 모드에서도 보여야 해요. 바깥 링크: <a href=\"https://example.com\">example.com</a></p>\n<blockquote>인용문 예시예요.</blockquote>\n<hr>\n<p>끝.</p>"
+  }
+]

@@ -9,6 +9,7 @@ export function isFramed() {
 
 // 사용자가 입력한 링크는 http(s)만 허용해요. 아니면 null.
 export function safeUrl(url) {
+  if (url === undefined || url === null || String(url).trim() === '') return null
   try {
     const u = new URL(String(url), window.location.origin)
     return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null

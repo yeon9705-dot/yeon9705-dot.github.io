@@ -50,7 +50,7 @@ fs.writeFileSync(postsFile, JSON.stringify(deployed))
 let n = 0
 for (const p of deployed) {
   if (p.draft) continue
-  const text = String(p.html || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
+  const text = String(p.html || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
   write(path.join('journal', String(p.id)), page(p.title, text))
   n++
 }

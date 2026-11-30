@@ -10,6 +10,8 @@ const CSP = [
   "base-uri 'self'",
   "form-action 'self'",
   "img-src 'self' data: blob: https:",
+  // 글 본문의 style 속성(사진 폭, 글자색, 정렬)과 수식 배치에 필요해요. 스크립트는 여전히 막혀요.
+  "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   "connect-src 'self' https://github-contributions-api.jogruber.de",
 ].join('; ')
