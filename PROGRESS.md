@@ -14,6 +14,15 @@
 - 보안: 빌드 결과에만 CSP meta, iframe 안에서는 그리지 않음, 링크 http(s)만 허용하는 `safeUrl`
 - GitHub Actions 배포(Node 22, main push + 수동 실행)
 
+**확인 결과 (실제 주소 https://yeon9705-dot.github.io)**
+- `/ /about /journal /publications /calendar /write`: 직접 접속 200, 탭 제목 경로별로 맞음
+- 실제 사이트 번들 `index-Dym9eSAW.js`, `index-1ec-Ue6a.css` = 로컬 빌드와 같음
+- 모바일 390px·다크에서 가로 스크롤 없음, 헤더 2줄, 콘솔 오류 0, CSP meta 있음
+- `/journal/<없는 id>`, `/write/<id>`, 없는 주소: 404.html이 응답(상태 404)하고 화면은 정상으로 그려짐. 실제 글 id 페이지는 글이 생기면 postbuild가 만들어 200이 됨
+
+**배포 때 겪은 일**
+- `아이디.github.io` 저장소는 만들자마자 기본 Pages(브랜치 배포)가 켜져서, 첫 배포 직후 원본 파일이 덮어 배포됨 → Pages 배포 방식을 GitHub Actions로 바꾸고 배포를 다시 실행해 해결
+
 ## 결정 사항
 - 사이트 이름: 누룽지 노트 (설정 `src/config.js`에서 언제든 변경 가능)
 - 논문 레이더 메뉴·경로는 만들지 않음 (8단계 사용 여부 미정. 쓰기로 하면 그때 추가)
