@@ -1,0 +1,125 @@
+/* 토스풍 기본 디자인. 색은 모두 변수로 두고 다크 모드에서 바꿔요. */
+:root {
+  --accent: #3182f6;
+  --accent-weak: #e8f3ff;
+  --bg: #f2f4f6;
+  --card: #ffffff;
+  --border: #e5e8eb;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  --g400: #b0b8c1;
+  --g500: #8b95a1;
+  --g600: #6b7684;
+  --g700: #4e5968;
+  --g800: #333d4b;
+  --g900: #191f28;
+  --header-h: 60px;
+  --read-w: 780px;
+  --radius: 24px;
+  --font: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, system-ui, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
+  --font-math: 'STIX Two Text', 'Times New Roman', serif;
+  color-scheme: light;
+}
+:root[data-theme='dark'] {
+  --accent-weak: #1b2a44;
+  --bg: #101013;
+  --card: #1c1c22;
+  --border: #2c2c35;
+  --shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  --g400: #5d6470;
+  --g500: #7e8794;
+  --g600: #9aa2ad;
+  --g700: #b8bfc8;
+  --g800: #d6dbe1;
+  --g900: #f2f4f6;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg);
+  color: var(--g900);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.7;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+button { font: inherit; color: inherit; }
+
+/* 헤더 */
+.header {
+  position: sticky; top: 0; z-index: 10;
+  background: color-mix(in srgb, var(--card) 92%, transparent);
+  backdrop-filter: saturate(180%) blur(12px);
+  border-bottom: 1px solid var(--border);
+}
+.header-inner {
+  max-width: 1120px; margin: 0 auto; height: var(--header-h);
+  padding: 0 20px; display: flex; align-items: center; gap: 24px;
+}
+.logo { font-weight: 800; font-size: 18px; color: var(--g900); white-space: nowrap; }
+.logo:hover { text-decoration: none; }
+.nav { display: flex; gap: 4px; flex: 1; min-width: 0; }
+.nav-link {
+  padding: 6px 12px; border-radius: 10px; color: var(--g600);
+  font-size: 15px; font-weight: 500; white-space: nowrap;
+}
+.nav-link:hover { background: var(--bg); text-decoration: none; color: var(--g800); }
+.nav-link.active { color: var(--accent); background: var(--accent-weak); font-weight: 600; }
+.header-actions { display: flex; align-items: center; gap: 8px; }
+.icon-btn, .admin-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  height: 36px; border: 1px solid var(--border); background: var(--card);
+  border-radius: 10px; cursor: pointer; color: var(--g700);
+}
+.icon-btn { width: 36px; }
+.admin-btn { padding: 0 12px; font-size: 14px; font-weight: 600; }
+.icon-btn:hover, .admin-btn:hover { background: var(--bg); }
+.header-notice {
+  max-width: 1120px; margin: 0 auto; padding: 8px 20px;
+  font-size: 14px; color: var(--g700); text-align: right;
+}
+
+/* 본문 */
+.main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 80px; }
+.page { max-width: var(--read-w); margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.page-title { font-size: 26px; font-weight: 700; margin: 0 0 4px; }
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+  padding: 24px; box-shadow: var(--shadow);
+}
+.hero-title { margin: 0; font-size: 28px; font-weight: 800; }
+.muted { color: var(--g600); margin: 4px 0 0; }
+.empty { color: var(--g500); text-align: center; margin: 24px 0; }
+.center { text-align: center; margin: 0; }
+.math { font-family: var(--font-math); }
+
+/* 화면 전환: 짧은 페이드 */
+.fade { animation: fade 0.18s ease-out; }
+@keyframes fade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .fade { animation: none; } }
+
+/* 다크 모드: 글 본문에 직접 지정한 검은 글자색이 사라지지 않게 보정. 사진은 원본 밝기 유지 */
+[data-theme='dark'] .post-body [style*='color: rgb(0, 0, 0)'],
+[data-theme='dark'] .post-body [style*='color:#000'],
+[data-theme='dark'] .post-body [style*='color: #000'] { color: var(--g900) !important; }
+[data-theme='dark'] .post-body img { filter: none; }
+
+/* 모바일: 헤더 2줄 (아래 줄은 가로 스크롤 메뉴) */
+@media (max-width: 720px) {
+  .header-inner {
+    height: auto; padding: 10px 16px 0; flex-wrap: wrap; gap: 8px 12px;
+  }
+  .logo { flex: 1; }
+  .nav {
+    order: 3; flex: 1 0 100%; overflow-x: auto; scrollbar-width: none;
+    padding-bottom: 8px; margin: 0 -16px; padding-left: 16px; padding-right: 16px;
+  }
+  .nav::-webkit-scrollbar { display: none; }
+  .main { padding: 20px 16px 64px; }
+  .card { padding: 20px; }
+}

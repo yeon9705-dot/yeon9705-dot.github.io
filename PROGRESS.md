@@ -1,0 +1,27 @@
+# 진행 상황
+
+이 파일은 공개 저장소에 올라가요. 개인 정보는 적지 않아요.
+
+## 완료
+
+### 1단계. 뼈대 · 디자인 · 배포 (2026-11-30)
+- Vite + React + react-router-dom(`createBrowserRouter`), `base: '/'`
+- 경로: `/ /about /journal /journal/:id /publications /calendar /write /write/:id` + 404 (각 페이지는 아직 안내 문구만)
+- 토스풍 디자인(배경 #f2f4f6, 흰 카드 반경 24px, 포인트 #3182f6, 읽기 폭 780px, 헤더 60px), Pretendard Variable·STIX Two Text는 npm 패키지로 자체 호스팅
+- 다크 모드: 시스템 설정을 따르고 헤더 버튼으로 전환(localStorage `theme`)
+- 모바일(720px 이하) 헤더 2줄, 아래 줄 가로 스크롤 메뉴, 현재 탭이 보이게 스크롤
+- postbuild: 경로별 index.html, 공개 글별 index.html(제목·설명·og), 404.html, 비공개 글을 배포 posts.json에서 제외
+- 보안: 빌드 결과에만 CSP meta, iframe 안에서는 그리지 않음, 링크 http(s)만 허용하는 `safeUrl`
+- GitHub Actions 배포(Node 22, main push + 수동 실행)
+
+## 결정 사항
+- 사이트 이름: 누룽지 노트 (설정 `src/config.js`에서 언제든 변경 가능)
+- 논문 레이더 메뉴·경로는 만들지 않음 (8단계 사용 여부 미정. 쓰기로 하면 그때 추가)
+- 다크 모드 깜빡임 방지 스크립트는 CSP 때문에 인라인 대신 `public/theme-init.js` 파일로 둠
+- CSP에 `font-src 'self' data:`를 추가함 (명세 목록에는 없지만 글꼴을 자체 호스팅하기 때문)
+- Admin 버튼은 4단계 전까지 "준비 중" 안내만 보여 줌
+
+## 남은 일
+- 2단계: 공개 데이터(about, publications, events)와 홈 벤토 배치
+- 3단계: 섹션 페이지
+- 4단계 이후: 관리자 로그인·발행, 에디터, 공개/비공개
