@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Page, { Card, Empty } from '../components/Page.jsx'
 import PostListItem from '../components/PostListItem.jsx'
-import { useSiteData } from '../lib/siteData.js'
+import { usePosts } from '../lib/store.js'
 import { visiblePosts, sortPosts, plainText } from '../lib/posts.js'
 import { CATEGORIES } from '../config.js'
 import { Icon } from '../components/ui.jsx'
@@ -32,14 +32,14 @@ function pageList(cur, total) {
 }
 
 export default function JournalList() {
-  const st = useSiteData('posts')
+  const st = usePosts()
   const [sp, setSp] = useSearchParams()
   const cat = sp.get('cat') || ''
   const q = sp.get('q') || ''
   const [input, setInput] = useState(q)
   useEffect(() => setInput(q), [q])
 
-  const all = sortPosts(visiblePosts(st.data))
+  const all = sortPosts(visiblePosts(st.posts))
   const cats = [...CATEGORIES, ...new Set(all.map((p) => p.category).filter((c) => c && !CATEGORIES.includes(c)))]
   const filtered = all.filter((p) => (!cat || p.category === cat) && matches(p, q))
   const total = Math.max(1, Math.ceil(filtered.length / PER))
@@ -75,7 +75,7 @@ export default function JournalList() {
         {st.status === 'loading' && <Empty>불러오고 있어요.</Empty>}
         {st.status === 'error' && <Empty>데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</Empty>}
         {st.status === 'ok' && !shown.length && <Empty>{q || cat ? '조건에 맞는 글이 없어요.' : '아직 공개된 연구 일지가 없어요.'}</Empty>}
-        <ul className="post-list">{shown.map((p) => <PostListItem key={p.id} post={p} />)}</ul>
+        <ul className="post-list">{shown.map((p) => <PostListItem key={p.id} post={p} pending={st.pendingIds.has(String(p.id))} />)}</ul>
       </Card>
       {total > 1 && (
         <nav className="pager" aria-label="페이지">

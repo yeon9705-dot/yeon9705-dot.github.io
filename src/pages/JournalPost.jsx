@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import DOMPurify from 'dompurify'
 import katex from 'katex'
 import 'katex/dist/katex.min.css'
@@ -7,7 +7,11 @@ import Page, { Card, Empty } from '../components/Page.jsx'
 import Toc from '../components/Toc.jsx'
 import Lightbox from '../components/Lightbox.jsx'
 import BackToTop from '../components/BackToTop.jsx'
-import { useSiteData } from '../lib/siteData.js'
+import AdminOnly from '../components/AdminOnly.jsx'
+import { Confirm } from '../components/Modal.jsx'
+import { toast } from '../components/ui.jsx'
+import { usePosts, markPending } from '../lib/store.js'
+import { removePosts } from '../lib/publish.js'
 import { visiblePosts, sortPosts, formatDate } from '../lib/posts.js'
 import { SITE } from '../config.js'
 
@@ -34,8 +38,11 @@ export function sanitize(html) {
 
 export default function JournalPost() {
   const { id } = useParams()
-  const st = useSiteData('posts')
-  const list = useMemo(() => sortPosts(visiblePosts(st.data)), [st.data])
+  const st = usePosts()
+  const nav = useNavigate()
+  const [askDelete, setAskDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const list = useMemo(() => sortPosts(visiblePosts(st.posts)), [st.posts])
   const idx = list.findIndex((p) => String(p.id) === id)
   const post = idx >= 0 ? list[idx] : null
   const clean = useMemo(() => (post ? sanitize(post.html) : ''), [post])
@@ -85,6 +92,19 @@ export default function JournalPost() {
     )
   }
 
+  async function doDelete() {
+    setDeleting(true)
+    try {
+      await removePosts([post.id], `글 삭제: ${post.title}`)
+      markPending('remove', null, post.id)
+      toast('삭제했어요. 방문자 화면에서는 1~2분 뒤 사라져요')
+      nav('/journal')
+    } catch (e) {
+      toast(`삭제하지 못했어요: ${e.message}`)
+      setDeleting(false)
+    }
+  }
+
   const newer = idx > 0 ? list[idx - 1] : null
   const older = idx < list.length - 1 ? list[idx + 1] : null
 
@@ -98,7 +118,14 @@ export default function JournalPost() {
             <span>{formatDate(post.createdAt)}</span>
             {post.updatedAt && post.updatedAt !== post.createdAt && <span>수정 {formatDate(post.updatedAt)}</span>}
             {(post.tags || []).map((t) => <Link key={t} to={`/journal?q=${encodeURIComponent(t)}`} className="tag">#{t}</Link>)}
+            {st.pendingIds.has(String(post.id)) && <span className="badge-pending">배포 대기</span>}
           </div>
+          <AdminOnly>
+            <div className="admin-row">
+              <Link to={`/write/${encodeURIComponent(post.id)}`} className="tag-link" aria-label="이 글 수정">수정</Link>
+              <button className="tag-link danger" onClick={() => setAskDelete(true)} aria-label="이 글 삭제">삭제</button>
+            </div>
+          </AdminOnly>
         </header>
         <div className="post-body" ref={body} dangerouslySetInnerHTML={{ __html: clean }} />
       </article>
@@ -118,6 +145,10 @@ export default function JournalPost() {
       <Toc headings={headings} />
       <BackToTop />
       {lb >= 0 && images.length > 0 && <Lightbox images={images} index={lb} onIndex={setLb} onClose={() => setLb(-1)} />}
+      {askDelete && (
+        <Confirm title="글 삭제" danger okLabel="삭제" busy={deleting} onOk={doDelete} onClose={() => setAskDelete(false)}
+          message={`「${post.title}」을(를) 지울까요? 다른 글에서 쓰지 않는 사진도 함께 지워져요.`} />
+      )}
     </Page>
   )
 }

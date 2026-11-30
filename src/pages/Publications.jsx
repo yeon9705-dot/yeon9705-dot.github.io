@@ -1,6 +1,11 @@
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Page, { Card, Empty } from '../components/Page.jsx'
+import AdminOnly from '../components/AdminOnly.jsx'
+import FormModal from '../components/FormModal.jsx'
+import { Confirm } from '../components/Modal.jsx'
 import { useSiteData } from '../lib/siteData.js'
+import { saveSiteData, newId } from '../lib/siteEdit.js'
 import { safeUrl, EXTERNAL } from '../security.js'
 import { copyText, Icon } from '../components/ui.jsx'
 
@@ -48,8 +53,62 @@ function PubLinks({ p }) {
   )
 }
 
+const FIELDS = [
+  { name: 'type', label: '분류', type: 'select', options: PUB_TYPES },
+  { name: 'title', label: '제목', required: true },
+  { name: 'authors', label: '저자', hint: '쉼표로 구분' },
+  { name: 'venue', label: '저널·학회·기관' },
+  { name: 'year', label: '연도', type: 'number', required: true },
+  { name: 'month', label: '월 (모르면 비우기)', type: 'number' },
+  { name: 'description', label: '설명', type: 'textarea' },
+  { name: 'doi', label: 'DOI', hint: '10.xxxx/… 또는 주소' },
+  { name: 'pdf', label: 'PDF 주소' },
+  { name: 'code', label: '코드 주소' },
+  { name: 'url', label: '링크' },
+  { name: 'highlight', label: '하이라이트 (홈에서 먼저 보여요)', type: 'checkbox' },
+]
+const clean = (v) => {
+  const o = { ...v, year: Number(v.year) || undefined, month: Number(v.month) || undefined }
+  Object.keys(o).forEach((k) => { if (o[k] === '' || o[k] === undefined) delete o[k] })
+  return o
+}
+
+function PubAdmin({ editing, setEditing, removing, setRemoving }) {
+  const [busy, setBusy] = useState(false)
+  return (
+    <>
+      {editing && (
+        <FormModal wide title={editing.id ? '실적 수정' : '실적 추가'} fields={FIELDS} initial={editing} onClose={() => setEditing(null)}
+          onSubmit={async (v) => {
+            const item = clean({ ...v, id: editing.id || newId('p') })
+            await saveSiteData('publications', (latest) => {
+              const items = [...(latest.items || [])]
+              const i = items.findIndex((x) => x.id === item.id)
+              if (i >= 0) items[i] = item
+              else items.push(item)
+              return { ...latest, items }
+            }, `연구 실적 ${editing.id ? '수정' : '추가'}: ${item.title}`)
+            setEditing(null)
+          }} />
+      )}
+      {removing && (
+        <Confirm title="실적 삭제" danger okLabel="삭제" busy={busy} message={`「${removing.title}」을(를) 지울까요?`} onClose={() => setRemoving(null)}
+          onOk={async () => {
+            setBusy(true)
+            try {
+              await saveSiteData('publications', (latest) => ({ ...latest, items: (latest.items || []).filter((x) => x.id !== removing.id) }), `연구 실적 삭제: ${removing.title}`)
+              setRemoving(null)
+            } finally { setBusy(false) }
+          }} />
+      )}
+    </>
+  )
+}
+
 export default function Publications() {
   const st = useSiteData('publications')
+  const [editing, setEditing] = useState(null)
+  const [removing, setRemoving] = useState(null)
   const [sp, setSp] = useSearchParams()
   const type = LABEL[sp.get('type')] ? sp.get('type') : 'all'
   const items = st.data?.items || []
@@ -57,6 +116,10 @@ export default function Publications() {
 
   return (
     <Page title="연구 실적">
+      <AdminOnly>
+        <div className="admin-bar"><button className="btn" onClick={() => setEditing({ type: type === 'all' ? 'journal' : type, year: new Date().getFullYear() })} aria-label="실적 추가">실적 추가</button></div>
+        <PubAdmin editing={editing} setEditing={setEditing} removing={removing} setRemoving={setRemoving} />
+      </AdminOnly>
       <div className="tabs" role="tablist" aria-label="실적 분류">
         {[['all', '전체'], ...PUB_TYPES].map(([t, l]) => (
           <button key={t} role="tab" aria-selected={type === t} className={`tab${type === t ? ' active' : ''}`}
@@ -82,6 +145,12 @@ export default function Publications() {
               {p.venue && <p className="pub-venue">{p.venue}</p>}
               {p.description && <p className="muted">{p.description}</p>}
               <PubLinks p={p} />
+              <AdminOnly>
+                <div className="admin-row">
+                  <button className="tag-link" onClick={() => setEditing({ ...p })} aria-label={`${p.title} 수정`}>수정</button>
+                  <button className="tag-link danger" onClick={() => setRemoving(p)} aria-label={`${p.title} 삭제`}>삭제</button>
+                </div>
+              </AdminOnly>
             </li>
           ))}
         </ul>

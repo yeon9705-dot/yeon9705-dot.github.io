@@ -1,6 +1,10 @@
 import { useState } from 'react'
 import Page, { Card, Empty } from '../components/Page.jsx'
+import AdminOnly from '../components/AdminOnly.jsx'
+import FormModal from '../components/FormModal.jsx'
+import { Confirm } from '../components/Modal.jsx'
 import { useSiteData } from '../lib/siteData.js'
+import { saveSiteData, newId } from '../lib/siteEdit.js'
 import { EVENT_TYPES, typeOf, eventsOn, upcoming, dday, today, addDays, sameDay } from '../lib/events.js'
 import { safeUrl, EXTERNAL } from '../security.js'
 import { Icon } from '../components/ui.jsx'
@@ -8,7 +12,16 @@ import { Icon } from '../components/ui.jsx'
 const WEEK = ['월', '화', '수', '목', '금', '토', '일']
 const fmt = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 
-function EventItem({ e }) {
+const FIELDS = [
+  { name: 'title', label: '제목', required: true },
+  { name: 'date', label: '날짜', type: 'date', required: true },
+  { name: 'endDate', label: '끝나는 날 (하루 일정이면 비우기)', type: 'date' },
+  { name: 'type', label: '분류', type: 'select', options: Object.entries(EVENT_TYPES).map(([k, v]) => [k, v.label]) },
+  { name: 'url', label: '링크' },
+  { name: 'note', label: '메모', type: 'textarea' },
+]
+
+function EventItem({ e, onEdit, onRemove }) {
   const url = safeUrl(e.url)
   return (
     <li className="event-item">
@@ -17,6 +30,12 @@ function EventItem({ e }) {
         <strong>{url ? <a href={url} {...EXTERNAL}>{e.title}</a> : e.title}</strong>
         <span className="muted-inline">{typeOf(e.type).label} · {e.date}{e.endDate ? ` ~ ${e.endDate}` : ''}</span>
         {e.note && <p className="muted">{e.note}</p>}
+        <AdminOnly>
+          <div className="admin-row">
+            <button className="tag-link" onClick={() => onEdit(e)} aria-label={`${e.title} 수정`}>수정</button>
+            <button className="tag-link danger" onClick={() => onRemove(e)} aria-label={`${e.title} 삭제`}>삭제</button>
+          </div>
+        </AdminOnly>
       </div>
     </li>
   )
@@ -28,6 +47,9 @@ export default function Calendar() {
   const t = today()
   const [month, setMonth] = useState(new Date(t.getFullYear(), t.getMonth(), 1))
   const [sel, setSel] = useState(t)
+  const [editing, setEditing] = useState(null)
+  const [removing, setRemoving] = useState(null)
+  const [busy, setBusy] = useState(false)
 
   // 6주(42칸), 월요일 시작
   const start = addDays(month, -((month.getDay() + 6) % 7))
@@ -38,7 +60,35 @@ export default function Calendar() {
 
   return (
     <Page title="캘린더" wide>
-      {st.status === 'error' && <Card><Empty>데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</Empty></Card>}
+      <AdminOnly>
+        <div className="admin-bar"><button className="btn" onClick={() => setEditing({ date: fmt(sel), type: 'seminar' })} aria-label="일정 추가">일정 추가</button></div>
+        {editing && (
+          <FormModal title={editing.id ? '일정 수정' : '일정 추가'} fields={FIELDS} initial={editing} onClose={() => setEditing(null)}
+            onSubmit={async (v) => {
+              const ev = { ...v, id: editing.id || newId('e') }
+              Object.keys(ev).forEach((k) => { if (ev[k] === '') delete ev[k] })
+              await saveSiteData('events', (latest) => {
+                const items = [...(latest.items || [])]
+                const i = items.findIndex((x) => x.id === ev.id)
+                if (i >= 0) items[i] = ev
+                else items.push(ev)
+                return { ...latest, items }
+              }, `일정 ${editing.id ? '수정' : '추가'}: ${ev.title}`)
+              setEditing(null)
+            }} />
+        )}
+        {removing && (
+          <Confirm title="일정 삭제" danger okLabel="삭제" busy={busy} message={`「${removing.title}」을(를) 지울까요?`} onClose={() => setRemoving(null)}
+            onOk={async () => {
+              setBusy(true)
+              try {
+                await saveSiteData('events', (latest) => ({ ...latest, items: (latest.items || []).filter((x) => x.id !== removing.id) }), `일정 삭제: ${removing.title}`)
+                setRemoving(null)
+              } finally { setBusy(false) }
+            }} />
+        )}
+      </AdminOnly>
+      {st.status === 'error' &&<Card><Empty>데이터를 불러오지 못했어요. 잠시 뒤 새로고침해 주세요.</Empty></Card>}
       <div className="cal-layout">
         <Card className="cal-card">
           <div className="cal-head">
@@ -74,7 +124,7 @@ export default function Calendar() {
         <div className="cal-side">
           <Card>
             <h2 className="section-title">{sel.getMonth() + 1}월 {sel.getDate()}일</h2>
-            {selEvents.length ? <ul className="event-list">{selEvents.map((e) => <EventItem key={e.id} e={e} />)}</ul> : <Empty>이날은 일정이 없어요.</Empty>}
+            {selEvents.length ? <ul className="event-list">{selEvents.map((e) => <EventItem key={e.id} e={e} onEdit={(x) => setEditing({ ...x })} onRemove={setRemoving} />)}</ul> : <Empty>이날은 일정이 없어요.</Empty>}
           </Card>
           <Card>
             <h2 className="section-title">다가오는 일정 (60일)</h2>

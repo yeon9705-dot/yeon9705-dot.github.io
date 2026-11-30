@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import Page from '../components/Page.jsx'
 import GitHubContrib from '../components/GitHubContrib.jsx'
 import { useSiteData } from '../lib/siteData.js'
+import { usePosts } from '../lib/store.js'
 import { visiblePosts, sortPosts, thumbnail, formatDate } from '../lib/posts.js'
 import { thisWeek, eventsOn, upcoming, dday, typeOf, sameDay, today } from '../lib/events.js'
 import { safeUrl, EXTERNAL } from '../security.js'
@@ -93,8 +94,8 @@ function PubCard() {
 }
 
 function JournalCard() {
-  const st = useSiteData('posts')
-  const posts = sortPosts(visiblePosts(st.data)).slice(0, 4)
+  const st = usePosts()
+  const posts = sortPosts(visiblePosts(st.posts)).slice(0, 4)
   return (
     <Box title="최근 연구 일지" to="/journal" wide>
       <Status st={st} empty={st.status === 'ok' && !posts.length ? '아직 공개된 연구 일지가 없어요.' : null}>

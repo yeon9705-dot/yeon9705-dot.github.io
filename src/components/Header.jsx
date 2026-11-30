@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useLocation } from 'react-router-dom'
 import { SITE, NAV } from '../config.js'
-import { Icon } from './ui.jsx'
+import { Icon, toast } from './ui.jsx'
+import AdminLogin from './AdminLogin.jsx'
+import { useAdmin, logout } from '../lib/admin.js'
 
 function useTheme() {
   const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') || 'light')
@@ -28,7 +30,8 @@ function useTheme() {
 
 export default function Header() {
   const [theme, toggle] = useTheme()
-  const [notice, setNotice] = useState(false)
+  const [showLogin, setShowLogin] = useState(false)
+  const admin = useAdmin()
   const navRef = useRef(null)
   const { pathname } = useLocation()
 
@@ -37,6 +40,10 @@ export default function Header() {
     const active = navRef.current?.querySelector('.nav-link.active')
     active?.scrollIntoView({ block: 'nearest', inline: 'center' })
   }, [pathname])
+
+  useEffect(() => {
+    if (admin.message) toast(admin.message)
+  }, [admin.message])
 
   return (
     <header className="header">
@@ -51,14 +58,19 @@ export default function Header() {
           <button className="icon-btn" onClick={toggle} aria-label={theme === 'dark' ? '라이트 모드로 바꾸기' : '다크 모드로 바꾸기'}>
             <Icon name={theme === 'dark' ? 'sun' : 'moon'} />
           </button>
-          <button className="admin-btn" onClick={() => setNotice((v) => !v)} aria-label="관리자 로그인">
-            <Icon name="lock" size={15} /> Admin
-          </button>
+          {admin.status === 'admin' ? (
+            <>
+              <Link to="/write" className="admin-btn" aria-label="글쓰기">글쓰기</Link>
+              <button className="admin-btn" onClick={() => { logout(); toast('로그아웃했어요') }} aria-label="관리자 로그아웃">로그아웃</button>
+            </>
+          ) : (
+            <button className="admin-btn" onClick={() => setShowLogin(true)} disabled={admin.status === 'checking'} aria-label="관리자 로그인">
+              <Icon name="lock" size={15} /> {admin.status === 'checking' ? '확인 중' : 'Admin'}
+            </button>
+          )}
         </div>
       </div>
-      {notice && (
-        <div className="header-notice" role="status">관리자 로그인은 아직 준비 중이에요.</div>
-      )}
+      {showLogin && <AdminLogin onClose={() => setShowLogin(false)} />}
     </header>
   )
 }
