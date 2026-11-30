@@ -1,0 +1,309 @@
+// 글쓰기 화면 (관리자). /write = 새 글, /write/:id = 기존 글 수정
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useBlocker, useNavigate } from 'react-router-dom'
+import { useEditor, EditorContent } from '@tiptap/react'
+import DOMPurify from 'dompurify'
+import { buildExtensions, flattenPastedLists } from './extensions.js'
+import Toolbar from './Toolbar.jsx'
+import TableToolbar from './TableToolbar.jsx'
+import DividerPopover from './DividerPopover.jsx'
+import Modal from '../components/Modal.jsx'
+import { Confirm } from '../components/Modal.jsx'
+import { toast } from '../components/ui.jsx'
+import { CATEGORIES } from '../config.js'
+import { saveDraft, loadDraft, clearDraft } from '../lib/drafts.js'
+import { exportJson, exportMarkdown, parseJson, parseMarkdown, readFile, readDataUrl } from '../lib/exportImport.js'
+import { markPending } from '../lib/store.js'
+
+const newPostId = () => {
+  const d = new Date()
+  const ymd = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  return `${ymd}-${Math.random().toString(36).slice(2, 6)}`
+}
+const splitTags = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean)
+
+function counts(text) {
+  const all = text.replace(/\n/g, '').length
+  const noSpace = text.replace(/\s/g, '').length
+  return { all, noSpace, minutes: Math.max(1, Math.ceil(noSpace / 500)) }
+}
+
+export default function EditorPage({ post }) {
+  const nav = useNavigate()
+  const isNew = !post
+  const draftKey = isNew ? 'new' : `post:${post.id}`
+  const [title, setTitle] = useState(post?.title || '')
+  const [category, setCategory] = useState(post?.category || CATEGORIES[0])
+  const [tags, setTags] = useState((post?.tags || []).join(', '))
+  const [baseline, setBaseline] = useState(null) // 마지막으로 발행(또는 불러온) 상태
+  const [draft, setDraft] = useState(null) // 복구 안내용
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [linkUrl, setLinkUrl] = useState('')
+  const [divider, setDivider] = useState(null)
+  const [tablePos, setTablePos] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [askDelete, setAskDelete] = useState(false)
+  const [, force] = useState(0)
+  const [ready, setReady] = useState(false)
+  const leaving = useRef(false)
+  const paper = useRef(null)
+  const saveRef = useRef(() => {})
+  const linkRef = useRef(() => {})
+
+  const editor = useEditor({
+    extensions: useMemo(() => buildExtensions({ onSave: () => saveRef.current(), onLink: () => linkRef.current() }), []),
+    content: post?.html || '<p></p>',
+    shouldRerenderOnTransaction: true,
+    immediatelyRender: false,
+    onCreate: () => setReady(true),
+    editorProps: {
+      attributes: { class: 'post-body editor-body', 'aria-label': '본문' },
+      transformPastedHTML: (html) => flattenPastedLists(html),
+      handleDOMEvents: {
+        dblclick: (view, e) => {
+          const hr = e.target.closest?.('hr')
+          if (!hr) return false
+          const pos = view.posAtDOM(hr, 0)
+          const r = hr.getBoundingClientRect()
+          const pr = paper.current.getBoundingClientRect()
+          setDivider({ pos, x: r.left - pr.left + r.width / 2 - 110, y: r.bottom - pr.top + 6 })
+          return true
+        },
+      },
+    },
+  })
+
+  const ok = ready && editor && !editor.isDestroyed
+  const snapshot = useCallback(() => JSON.stringify({ title, category, tags, html: ok ? editor.getHTML() : '' }), [title, category, tags, editor, ok])
+
+  // 처음 상태 = 기준선
+  useEffect(() => {
+    if (ok && baseline === null) setBaseline(snapshot())
+  }, [ok, baseline, snapshot])
+
+  // 임시저장 복구 안내
+  useEffect(() => {
+    let alive = true
+    loadDraft(draftKey).then((d) => {
+      if (!alive || !d) return
+      if ((d.html ?? '') !== (post?.html || '<p></p>') || (d.title ?? '') !== (post?.title || '')) setDraft(d)
+    })
+    return () => { alive = false }
+  }, [draftKey, post])
+
+  const dirty = ok && baseline !== null && snapshot() !== baseline
+
+  // 2초마다 임시저장 (바뀐 게 있을 때만)
+  const lastSaved = useRef('')
+  useEffect(() => {
+    if (!ok) return undefined
+    const t = setInterval(() => {
+      const s = snapshot()
+      if (s !== baseline && s !== lastSaved.current && !draft) {
+        lastSaved.current = s
+        saveDraft(draftKey, JSON.parse(s)).catch(() => {})
+      }
+    }, 2000)
+    return () => clearInterval(t)
+  }, [ok, snapshot, baseline, draftKey, draft])
+
+  // Ctrl+S: 임시저장 (7단계 전까지)
+  saveRef.current = async () => {
+    const s = snapshot()
+    lastSaved.current = s
+    const where = await saveDraft(draftKey, JSON.parse(s))
+    toast(where === 'idb' ? '임시저장했어요 (브라우저 DB)' : '임시저장했어요')
+  }
+  linkRef.current = () => {
+    setLinkUrl(editor?.getAttributes('link').href || '')
+    setLinkOpen(true)
+  }
+
+  // 표 미니 툴바 위치
+  useEffect(() => {
+    if (!ok) return
+    if (!editor.isActive('table')) { if (tablePos) setTablePos(null); return }
+    const { node } = editor.view.domAtPos(editor.state.selection.from)
+    const el = (node.nodeType === 3 ? node.parentElement : node)?.closest('table')
+    if (!el || !paper.current) return
+    const r = el.getBoundingClientRect()
+    const pr = paper.current.getBoundingClientRect()
+    const next = { x: Math.round(r.left - pr.left), y: Math.round(r.top - pr.top - 40) }
+    if (!tablePos || tablePos.x !== next.x || tablePos.y !== next.y) setTablePos(next)
+  })
+
+  // 새로고침·창 닫기 경고
+  useEffect(() => {
+    const on = (e) => { if (dirty && !leaving.current) { e.preventDefault(); e.returnValue = '' } }
+    window.addEventListener('beforeunload', on)
+    return () => window.removeEventListener('beforeunload', on)
+  }, [dirty])
+
+  // 저장하지 않고 다른 페이지로 이동하면 확인
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => !!dirty && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
+
+  async function insertImages(files) {
+    for (const f of files) {
+      if (!f.type.startsWith('image/')) continue
+      const src = await readDataUrl(f)
+      editor.chain().focus().setImage({ src, width: '100%' }).run()
+    }
+  }
+
+  function applyLink() {
+    const url = linkUrl.trim()
+    const c = editor.chain().focus().extendMarkRange('link')
+    if (!url) c.unsetLink().run()
+    else if (!/^https?:\/\//i.test(url)) { toast('http:// 또는 https:// 로 시작하는 주소만 넣을 수 있어요'); return }
+    else c.setLink({ href: url }).run()
+    setLinkOpen(false)
+  }
+
+  async function publish() {
+    if (!title.trim()) { toast('제목을 입력해 주세요'); return }
+    setBusy(true)
+    const now = new Date().toISOString()
+    const p = {
+      ...(post || {}),
+      id: post?.id || newPostId(),
+      title: title.trim(),
+      category,
+      tags: splitTags(tags),
+      createdAt: post?.createdAt || now,
+      updatedAt: now,
+      draft: false,
+      isPublic: true,
+      html: editor.getHTML(),
+    }
+    try {
+      const { publishPosts } = await import('../lib/publish.js')
+      const { result } = await publishPosts({ upsert: [p] }, `${isNew ? '글 발행' : '글 수정'}: ${p.title}`)
+      markPending('upsert', result.published[0])
+      await clearDraft(draftKey)
+      leaving.current = true
+      toast(isNew ? '발행했어요. 방문자 화면에는 1~2분 뒤 보여요' : '수정했어요. 방문자 화면에는 1~2분 뒤 보여요')
+      nav(`/journal/${encodeURIComponent(p.id)}`)
+    } catch (e) {
+      toast(`발행하지 못했어요: ${e.message}`)
+      setBusy(false)
+    }
+  }
+
+  async function remove() {
+    setBusy(true)
+    try {
+      const { removePosts } = await import('../lib/publish.js')
+      await removePosts([post.id], `글 삭제: ${post.title}`)
+      markPending('remove', null, post.id)
+      await clearDraft(draftKey)
+      leaving.current = true
+      toast('삭제했어요')
+      nav('/journal')
+    } catch (e) {
+      toast(`삭제하지 못했어요: ${e.message}`)
+      setBusy(false)
+      setAskDelete(false)
+    }
+  }
+
+  async function importFile(file) {
+    try {
+      const text = await readFile(file)
+      if (/\.json$/i.test(file.name)) {
+        const p = parseJson(text)
+        setTitle(p.title || '')
+        if (p.category) setCategory(p.category)
+        setTags((p.tags || []).join(', '))
+        editor.commands.setContent(DOMPurify.sanitize(p.html, { FORBID_TAGS: ['style', 'script'] }))
+      } else {
+        const { title: t, html } = parseMarkdown(text)
+        if (t && !title) setTitle(t)
+        editor.commands.setContent(html)
+      }
+      toast('불러왔어요')
+      force((n) => n + 1)
+    } catch (e) {
+      toast(e.message || '불러오지 못했어요')
+    }
+  }
+
+  const current = () => ({ ...(post || {}), title, category, tags: splitTags(tags), html: editor.getHTML() })
+  const c = counts(ok ? editor.getText({ blockSeparator: '\n' }) : '')
+
+  return (
+    <div className="editor-page">
+      {draft && (
+        <div className="card recover" role="status">
+          <span>임시저장된 글이 있어요 ({new Date(draft.savedAt).toLocaleString('ko-KR')}). 불러올까요?</span>
+          <div className="admin-row">
+            <button className="btn primary" aria-label="임시저장 불러오기" onClick={() => {
+              setTitle(draft.title || ''); if (draft.category) setCategory(draft.category); setTags(draft.tags || '')
+              editor.commands.setContent(draft.html || '<p></p>'); setDraft(null)
+            }}>불러오기</button>
+            <button className="btn" aria-label="임시저장 버리기" onClick={() => { clearDraft(draftKey); setDraft(null) }}>버리기</button>
+          </div>
+        </div>
+      )}
+      <div className="editor-meta">
+        <input className="title-input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="제목 (연구 노트는 261130처럼 날짜로 시작하면 날짜순 정렬)" aria-label="제목" />
+        <div className="meta-row">
+          <select value={category} onChange={(e) => setCategory(e.target.value)} aria-label="카테고리">
+            {[...new Set([...CATEGORIES, category])].map((x) => <option key={x} value={x}>{x}</option>)}
+          </select>
+          <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="태그 (쉼표로 구분)" aria-label="태그" />
+        </div>
+      </div>
+      <div className="toolbar-wrap">
+        <Toolbar editor={ok ? editor : null} onLink={() => linkRef.current()} onImage={insertImages} />
+      </div>
+      <div className="paper-outer">
+        <div className="paper" ref={paper}>
+          <EditorContent editor={editor} />
+          {tablePos && <TableToolbar editor={editor} pos={tablePos} />}
+          {divider && <DividerPopover editor={editor} at={divider} onClose={() => setDivider(null)} />}
+        </div>
+      </div>
+      <div className="editor-foot">
+        <span className="muted-inline" aria-live="polite">글자 수 {c.all.toLocaleString()} (공백 제외 {c.noSpace.toLocaleString()}) · 약 {c.minutes}분</span>
+        <div className="foot-actions">
+          <label className="btn" aria-label="백업 파일 불러오기">불러오기
+            <input type="file" accept=".json,.md,.markdown,.txt" hidden onChange={(e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = '' }} />
+          </label>
+          <button className="btn" onClick={() => exportJson(current())} aria-label="JSON으로 내보내기">JSON</button>
+          <button className="btn" onClick={() => exportMarkdown(current())} aria-label="Markdown으로 내보내기">MD</button>
+          <button className="btn" onClick={() => saveRef.current()} aria-label="임시저장 (Ctrl+S)">임시저장</button>
+          {!isNew && <button className="btn danger-outline" onClick={() => setAskDelete(true)} aria-label="글 삭제" disabled={busy}>삭제</button>}
+          <button className="btn primary" onClick={publish} disabled={busy} aria-label={isNew ? '발행' : '수정 발행'}>{busy ? '처리 중…' : isNew ? '발행' : '수정 발행'}</button>
+        </div>
+      </div>
+
+      {linkOpen && (
+        <Modal title="링크" onClose={() => setLinkOpen(false)} footer={
+          <>
+            <button className="btn" onClick={() => { setLinkUrl(''); editor.chain().focus().extendMarkRange('link').unsetLink().run(); setLinkOpen(false) }} aria-label="링크 없애기">없애기</button>
+            <button className="btn primary" onClick={applyLink} aria-label="링크 넣기">넣기</button>
+          </>
+        }>
+          <form className="form" onSubmit={(e) => { e.preventDefault(); applyLink() }}>
+            <label className="field"><span>주소</span><input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://" aria-label="링크 주소" /></label>
+          </form>
+        </Modal>
+      )}
+      {blocker.state === 'blocked' && (
+        <Modal title="저장하지 않은 내용이 있어요" onClose={() => blocker.reset()} footer={
+          <>
+            <button className="btn" onClick={async () => { await clearDraft(draftKey); leaving.current = true; blocker.proceed() }} aria-label="저장 안 하고 나가기">저장 안 하고 나가기</button>
+            <button className="btn" onClick={() => blocker.reset()} aria-label="계속 쓰기">계속 쓰기</button>
+            <button className="btn primary" onClick={async () => { await saveRef.current(); leaving.current = true; blocker.proceed() }} aria-label="저장하고 나가기">저장하고 나가기</button>
+          </>
+        }>
+          <p className="muted">지금 나가면 발행하지 않은 내용이 사라져요. 「저장하고 나가기」는 이 브라우저에 임시저장해요.</p>
+        </Modal>
+      )}
+      {askDelete && (
+        <Confirm title="글 삭제" danger okLabel="삭제" busy={busy} onOk={remove} onClose={() => setAskDelete(false)}
+          message={`「${post.title}」을(를) 지울까요? 다른 글에서 쓰지 않는 사진도 함께 지워져요.`} />
+      )}
+    </div>
+  )
+}
