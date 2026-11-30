@@ -11,7 +11,7 @@ const CSP = [
   "form-action 'self'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self'",
+  "connect-src 'self' https://github-contributions-api.jogruber.de",
 ].join('; ')
 
 function cspPlugin() {
