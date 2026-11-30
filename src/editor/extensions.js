@@ -6,11 +6,20 @@ import HorizontalRule from '@tiptap/extension-horizontal-rule'
 import { TextStyle, Color, BackgroundColor, FontSize } from '@tiptap/extension-text-style'
 import TextAlign from '@tiptap/extension-text-align'
 import { Table, TableRow, TableCell, TableHeader } from '@tiptap/extension-table'
-import Image from '@tiptap/extension-image'
 import { Plugin, PluginKey, TextSelection, NodeSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { CodeIndent } from './codeIndent.js'
 import { FormatPainter } from './formatPainter.js'
+import { Figure } from './figure.js'
+import { imageMultiPlugin } from './imageDrag.js'
+import { MathInline, MathBlock } from './math/mathNodes.js'
+
+export { Figure }
+
+const ImageMulti = Extension.create({
+  name: 'imageMulti',
+  addProseMirrorPlugins: () => [imageMultiPlugin],
+})
 
 export const FONT_SIZES = [10, 11, 12, 13, 14, 15, 16, 18, 20, 22, 24, 28, 32, 36]
 
@@ -82,24 +91,6 @@ const cellBg = {
 }
 const Cell = TableCell.extend({ addAttributes() { return { ...this.parent?.(), ...cellBg } } })
 const Header = TableHeader.extend({ addAttributes() { return { ...this.parent?.(), ...cellBg } } })
-
-// 사진: 인라인 노드(<img data-type="figure" style="width:49%">) → 문단 정렬을 따르고 나란히 둘 수 있어요.
-export const Figure = Image.extend({
-  inline: true,
-  group: 'inline',
-  draggable: true,
-  addAttributes() {
-    return {
-      ...this.parent?.(),
-      width: {
-        default: null,
-        parseHTML: (el) => el.style.width || null,
-        renderHTML: (a) => (a.width ? { style: `width: ${a.width}` } : {}),
-      },
-      'data-type': { default: 'figure', parseHTML: () => 'figure', renderHTML: () => ({ 'data-type': 'figure' }) },
-    }
-  },
-}).configure({ inline: true, allowBase64: true })
 
 // 편집 기호 ↵ : 편집 화면에만 보이고 저장 HTML에는 없어요. 폭 0이라 가운데 정렬이 밀리지 않아요.
 const EditMarks = Extension.create({
@@ -199,6 +190,9 @@ export function buildExtensions({ onSave, onLink }) {
     Divider,
     Table.configure({ resizable: false }), TableRow, Cell, Header,
     Figure,
+    ImageMulti,
+    MathInline,
+    MathBlock,
     CodeIndent,
     FormatPainter,
     EditMarks,

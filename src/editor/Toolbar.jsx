@@ -1,6 +1,7 @@
 // 상단 고정 툴바
 import { useRef, useState } from 'react'
 import { FONT_SIZES, LINE_HEIGHTS, DIVIDERS, insertDividerAndParagraph, rgb } from './extensions.js'
+import { insertMath } from './math/mathNodes.js'
 
 const COLORS = ['#191f28', '#4e5968', '#8b95a1', '#f04452', '#ff8a00', '#ffc342', '#00b386', '#3182f6', '#8b5cf6', '#ffffff']
 const BG_COLORS = ['#fff4d6', '#ffe0e3', '#dff5ea', '#e8f3ff', '#efe7ff', '#f2f4f6', '#ffd43b', '#b2f2bb']
@@ -101,6 +102,7 @@ export default function Toolbar({ editor, onLink, onImage }) {
       <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { onImage([...e.target.files]); e.target.value = '' }} />
       <Btn label="표" onClick={() => ed.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()}>▦</Btn>
       <Btn label="코드" active={ed.isActive('codeBlock')} onClick={() => ed.chain().focus().toggleCodeBlock().run()}>{'</>'}</Btn>
+      <Btn label="수식 (Alt+3)" onClick={() => insertMath(ed, false)}>∑</Btn>
     </div>
   )
 }

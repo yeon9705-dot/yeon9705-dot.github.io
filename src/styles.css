@@ -476,6 +476,47 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; backgr
 .btn.danger-outline { color: #f04452; }
 .recover { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 18px; }
 .recover .admin-row { margin: 0; }
+/* 사진 (에디터) */
+.post-body img { vertical-align: baseline; }
+.editor-body .fig { display: inline-block; position: relative; max-width: 100%; vertical-align: baseline; line-height: 0; }
+.editor-body .fig img { width: 100%; height: auto; display: block; border-radius: 6px; -webkit-user-drag: none; user-select: none; cursor: grab; }
+.editor-body .fig.selected img, .editor-body .fig.multi-selected img { outline: 3px solid var(--accent); outline-offset: 1px; }
+.editor-body .fig.multi-selected::after { content: ''; position: absolute; inset: 0; background: rgba(49, 130, 246, 0.35); border-radius: 6px; pointer-events: none; }
+.fig-handle { display: none; position: absolute; width: 12px; height: 12px; background: #fff; border: 2px solid var(--accent); border-radius: 3px; z-index: 2; }
+.fig.selected .fig-handle { display: block; }
+.fig-handle.nw { left: -6px; top: -6px; cursor: nwse-resize; }
+.fig-handle.ne { right: -6px; top: -6px; cursor: nesw-resize; }
+.fig-handle.sw { left: -6px; bottom: -6px; cursor: nesw-resize; }
+.fig-handle.se { right: -6px; bottom: -6px; cursor: nwse-resize; }
+.fig-label { display: none; position: absolute; left: 50%; top: 8px; transform: translateX(-50%); background: rgba(25, 31, 40, 0.85); color: #fff; font-size: 12px; line-height: 1.6; padding: 0 8px; border-radius: 6px; }
+.fig.resizing .fig-label { display: block; }
+.drag-box { position: absolute; z-index: 30; border: 1px solid var(--accent); background: rgba(49, 130, 246, 0.12); pointer-events: none; }
+.drag-ghost { position: absolute; z-index: 31; pointer-events: none; background: var(--accent); color: #fff; font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.drop-caret { position: absolute; z-index: 31; width: 2px; background: var(--accent); pointer-events: none; }
+body.img-dragging, body.img-dragging * { cursor: grabbing !important; }
+
+/* 수식 (에디터) */
+.math-node { display: inline; margin: 0; padding: 0; cursor: pointer; }
+.math-node .math-render .katex { font-size: 1.05em; }
+.math-node.selected .math-render { outline: 2px solid var(--accent); border-radius: 3px; }
+.math-node.block { display: block; text-align: center; margin: 0.6em 0; }
+.empty-math { color: var(--g400); border: 1px dashed var(--g400); padding: 0 4px; border-radius: 3px; font-size: 0.9em; }
+.math-field {
+  display: inline-block; min-width: 1.5em; padding: 0 2px; margin: 0; border: 1px dashed var(--accent); border-radius: 4px;
+  font-size: 1.05em; line-height: 1; vertical-align: baseline; background: var(--accent-weak); color: var(--g900);
+  --caret-color: var(--accent); --selection-background-color: rgba(49, 130, 246, 0.25); --contains-highlight-background-color: transparent;
+  --placeholder-color: var(--g500); outline: none;
+}
+.math-node.block .math-field { display: block; margin: 0 auto; max-width: 100%; padding: 6px; }
+.math-field::part(virtual-keyboard-toggle), .math-field::part(menu-toggle) { display: none; }
+.math-field::part(content) { padding: 0; }
+.math-ribbon { background: var(--accent-weak); }
+.ribbon-tag { font-size: 12px; font-weight: 800; color: var(--accent); padding: 0 6px; }
+.tb-btn.wide { padding: 0 10px; }
+.symbol-grid { top: 34px; left: 0; display: grid; grid-template-columns: repeat(8, 32px); gap: 2px; }
+.tex-box { flex-basis: 100%; display: flex; gap: 6px; margin-top: 4px; }
+.tex-box textarea { flex: 1; font-family: ui-monospace, Consolas, monospace; font-size: 13px; border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; background: var(--card); color: var(--g900); }
+
 @media (max-width: 720px) {
   .paper-outer { padding: 8px; }
   .paper { padding: 20px 16px; }

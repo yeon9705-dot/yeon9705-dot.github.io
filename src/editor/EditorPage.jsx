@@ -14,6 +14,12 @@ import { CATEGORIES } from '../config.js'
 import { saveDraft, loadDraft, clearDraft } from '../lib/drafts.js'
 import { exportJson, exportMarkdown, parseJson, parseMarkdown, readFile, readDataUrl } from '../lib/exportImport.js'
 import { markPending } from '../lib/store.js'
+import { editorImageSrc } from '../lib/image.js'
+import { attachImageDrag } from './imageDrag.js'
+import MathRibbon from './math/MathRibbon.jsx'
+import { useActiveMath } from './math/mathStore.js'
+
+const imageFiles = (list) => [...(list || [])].filter((f) => f.type.startsWith('image/'))
 
 const newPostId = () => {
   const d = new Date()
@@ -47,6 +53,9 @@ export default function EditorPage({ post }) {
   const [ready, setReady] = useState(false)
   const leaving = useRef(false)
   const paper = useRef(null)
+  const outer = useRef(null)
+  const insertRef = useRef(async () => {})
+  const activeMath = useActiveMath()
   const saveRef = useRef(() => {})
   const linkRef = useRef(() => {})
 
@@ -59,6 +68,22 @@ export default function EditorPage({ post }) {
     editorProps: {
       attributes: { class: 'post-body editor-body', 'aria-label': '본문' },
       transformPastedHTML: (html) => flattenPastedLists(html),
+      // 사진 붙여넣기·끌어 놓기: 원본 그대로(SVG는 PNG로)
+      handlePaste: (view, e) => {
+        const files = imageFiles(e.clipboardData?.files)
+        if (!files.length) return false
+        e.preventDefault()
+        insertRef.current(files)
+        return true
+      },
+      handleDrop: (view, e) => {
+        const files = imageFiles(e.dataTransfer?.files)
+        if (!files.length) return false
+        e.preventDefault()
+        const hit = view.posAtCoords({ left: e.clientX, top: e.clientY })
+        insertRef.current(files, hit?.pos)
+        return true
+      },
       handleDOMEvents: {
         dblclick: (view, e) => {
           const hr = e.target.closest?.('hr')
@@ -142,13 +167,22 @@ export default function EditorPage({ post }) {
   // 저장하지 않고 다른 페이지로 이동하면 확인
   const blocker = useBlocker(({ currentLocation, nextLocation }) => !!dirty && !leaving.current && currentLocation.pathname !== nextLocation.pathname)
 
-  async function insertImages(files) {
-    for (const f of files) {
-      if (!f.type.startsWith('image/')) continue
-      const src = await readDataUrl(f)
-      editor.chain().focus().setImage({ src, width: '100%' }).run()
+  async function insertImages(files, at) {
+    for (const f of imageFiles(files)) {
+      const src = await editorImageSrc(await readDataUrl(f))
+      const c = editor.chain().focus()
+      if (typeof at === 'number') c.insertContentAt(at, { type: 'image', attrs: { src, width: '100%' } }).run()
+      else c.setImage({ src, width: '100%' }).run()
+      at = undefined
     }
   }
+  insertRef.current = insertImages
+
+  // 사진 드래그 범위 선택·이동
+  useEffect(() => {
+    if (!ok || !outer.current || !paper.current) return undefined
+    return attachImageDrag(editor, outer.current, paper.current)
+  }, [ok, editor])
 
   function applyLink() {
     const url = linkUrl.trim()
@@ -254,9 +288,9 @@ export default function EditorPage({ post }) {
         </div>
       </div>
       <div className="toolbar-wrap">
-        <Toolbar editor={ok ? editor : null} onLink={() => linkRef.current()} onImage={insertImages} />
+        {activeMath ? <MathRibbon /> : <Toolbar editor={ok ? editor : null} onLink={() => linkRef.current()} onImage={insertImages} />}
       </div>
-      <div className="paper-outer">
+      <div className="paper-outer" ref={outer}>
         <div className="paper" ref={paper}>
           <EditorContent editor={editor} />
           {tablePos && <TableToolbar editor={editor} pos={tablePos} />}

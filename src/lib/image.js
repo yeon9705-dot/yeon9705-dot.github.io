@@ -63,6 +63,14 @@ async function svgToPng(svgText) {
   }
 }
 
+// 에디터에 넣을 때: SVG면 PNG data URL로, 아니면 그대로 (원본 해상도 유지, 재압축 없음)
+export async function editorImageSrc(dataUrl) {
+  const p = parseDataUrl(dataUrl)
+  if (!p || p.mime !== 'image/svg+xml') return dataUrl
+  const text = p.isB64 ? new TextDecoder().decode(b64ToBytes(p.data)) : decodeURIComponent(p.data)
+  return `data:image/png;base64,${bytesToB64(await svgToPng(text))}`
+}
+
 // data URL 하나 → { path, url, base64 }. 원본 바이트 그대로(리사이즈·재압축 없음).
 export async function dataUrlToFile(dataUrl) {
   const p = parseDataUrl(dataUrl)
