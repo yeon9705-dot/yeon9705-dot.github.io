@@ -1,11 +1,14 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Page, { Card, Empty } from '../components/Page.jsx'
 import AdminOnly from '../components/AdminOnly.jsx'
 import FormModal from '../components/FormModal.jsx'
 import { Confirm } from '../components/Modal.jsx'
 import { useSiteData } from '../lib/siteData.js'
 import { saveSiteData, newId } from '../lib/siteEdit.js'
-import { EVENT_TYPES, typeOf, eventsOn, upcoming, dday, today, addDays, sameDay } from '../lib/events.js'
+import { EVENT_TYPES, GOOGLE_TYPE, typeOf, eventsOn, upcoming, dday, today, addDays, sameDay } from '../lib/events.js'
+import { useAdmin } from '../lib/admin.js'
+import { useGoogle, connect, disconnect, SCOPES, explainGoogle } from '../lib/google.js'
+import { fetchRange, clearGcal } from '../lib/gcal.js'
 import { safeUrl, EXTERNAL } from '../security.js'
 import { Icon } from '../components/ui.jsx'
 
@@ -21,6 +24,24 @@ const FIELDS = [
   { name: 'note', label: '메모', type: 'textarea' },
 ]
 
+// 관리자 전용: 구글 캘린더 연결 카드
+function GoogleCard({ g, err, loading, count, onConnect }) {
+  return (
+    <Card>
+      <h2 className="section-title">Google 캘린더</h2>
+      {g.status === 'ok' && <p className="muted">연결됨 · 이 달 일정 {loading ? '불러오는 중…' : `${count}개`}</p>}
+      {g.status === 'expired' && <p className="muted">Google 연결이 만료됐어요. 다시 연결해 주세요.</p>}
+      {g.status === 'none' && <p className="muted">내 Google 일정을 이 브라우저에서만 함께 보여 줘요. 방문자에게는 보이지 않고, 어디에도 저장·커밋하지 않아요.</p>}
+      {err && <p className="error" role="alert">{err}</p>}
+      <div className="admin-row">
+        {g.status === 'ok'
+          ? <button className="btn small" onClick={() => { disconnect(SCOPES.calendar); clearGcal() }} aria-label="Google 캘린더 연결 해제">연결 해제</button>
+          : <button className="btn small primary" onClick={onConnect} aria-label="Google 캘린더 연결">{g.status === 'expired' ? '다시 연결' : 'Google 캘린더 연결'}</button>}
+      </div>
+    </Card>
+  )
+}
+
 function EventItem({ e, onEdit, onRemove }) {
   const url = safeUrl(e.url)
   return (
@@ -28,14 +49,14 @@ function EventItem({ e, onEdit, onRemove }) {
       <span className="type-dot" style={{ background: typeOf(e.type).color }} aria-hidden="true" />
       <div className="event-text">
         <strong>{url ? <a href={url} {...EXTERNAL}>{e.title}</a> : e.title}</strong>
-        <span className="muted-inline">{typeOf(e.type).label} · {e.date}{e.endDate ? ` ~ ${e.endDate}` : ''}</span>
+        <span className="muted-inline">{typeOf(e.type).label}{e.time ? ` · ${e.time}` : ''} · {e.date}{e.endDate ? ` ~ ${e.endDate}` : ''}</span>
         {e.note && <p className="muted">{e.note}</p>}
-        <AdminOnly>
+        {!e.google && <AdminOnly>
           <div className="admin-row">
             <button className="tag-link" onClick={() => onEdit(e)} aria-label={`${e.title} 수정`}>수정</button>
             <button className="tag-link danger" onClick={() => onRemove(e)} aria-label={`${e.title} 삭제`}>삭제</button>
           </div>
-        </AdminOnly>
+        </AdminOnly>}
       </div>
     </li>
   )
@@ -43,7 +64,7 @@ function EventItem({ e, onEdit, onRemove }) {
 
 export default function Calendar() {
   const st = useSiteData('events')
-  const items = st.data?.items || []
+  const siteItems = st.data?.items || []
   const t = today()
   const [month, setMonth] = useState(new Date(t.getFullYear(), t.getMonth(), 1))
   const [sel, setSel] = useState(t)
@@ -53,6 +74,25 @@ export default function Calendar() {
 
   // 6주(42칸), 월요일 시작
   const start = addDays(month, -((month.getDay() + 6) % 7))
+
+  // 관리자: 구글 캘린더 (보이는 6주 범위만 읽어요)
+  const admin = useAdmin().status === 'admin'
+  const g = useGoogle(SCOPES.calendar)
+  const [gEvents, setGEvents] = useState([])
+  const [gErr, setGErr] = useState('')
+  const [gLoading, setGLoading] = useState(false)
+  useEffect(() => {
+    if (!admin || g.status !== 'ok') { setGEvents([]); return }
+    let off = false
+    setGLoading(true); setGErr('')
+    fetchRange(start, addDays(start, 42))
+      .then((list) => { if (!off) setGEvents(list) })
+      .catch((e) => { if (!off) { setGEvents([]); setGErr(explainGoogle(e)) } })
+      .finally(() => { if (!off) setGLoading(false) })
+    return () => { off = true }
+  }, [admin, g.status, start.getTime()]) // eslint-disable-line react-hooks/exhaustive-deps
+  const onConnect = () => { setGErr(''); connect(SCOPES.calendar).catch((e) => setGErr(explainGoogle(e))) }
+  const items = gEvents.length ? [...siteItems, ...gEvents] : siteItems
   const cells = Array.from({ length: 42 }, (_, i) => addDays(start, i))
   const move = (n) => setMonth(new Date(month.getFullYear(), month.getMonth() + n, 1))
   const selEvents = eventsOn(items, sel)
@@ -119,9 +159,11 @@ export default function Calendar() {
           </div>
           <div className="legend">
             {Object.entries(EVENT_TYPES).map(([k, v]) => <span key={k}><i style={{ background: v.color }} />{v.label}</span>)}
+            {gEvents.length > 0 && <span><i style={{ background: GOOGLE_TYPE.color }} />{GOOGLE_TYPE.label}</span>}
           </div>
         </Card>
         <div className="cal-side">
+          {admin && <GoogleCard g={g} err={gErr} loading={gLoading} count={gEvents.filter((e) => (e.endDate || e.date) >= fmt(month) && e.date <= fmt(new Date(month.getFullYear(), month.getMonth() + 1, 0))).length} onConnect={onConnect} />}
           <Card>
             <h2 className="section-title">{sel.getMonth() + 1}월 {sel.getDate()}일</h2>
             {selEvents.length ? <ul className="event-list">{selEvents.map((e) => <EventItem key={e.id} e={e} onEdit={(x) => setEditing({ ...x })} onRemove={setRemoving} />)}</ul> : <Empty>이날은 일정이 없어요.</Empty>}

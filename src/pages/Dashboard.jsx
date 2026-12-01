@@ -7,6 +7,7 @@ import { listPosts, sortPosts, thumbnail, formatDate } from '../lib/posts.js'
 import { useAdmin } from '../lib/admin.js'
 import { thisWeek, eventsOn, upcoming, dday, typeOf, sameDay, today } from '../lib/events.js'
 import { safeUrl, EXTERNAL } from '../security.js'
+import { latestDay } from '../lib/papers.js'
 
 const PUB_TYPES = [
   ['journal', '논문'],
@@ -123,6 +124,27 @@ function JournalCard() {
   )
 }
 
+// 가장 최근 기록일의 논문 3편까지 (papers.json 스냅샷)
+function PapersCard() {
+  const st = useSiteData('papers')
+  const list = latestDay(st.data?.items || [])
+  return (
+    <Box title="논문 레이더" to="/papers" wide>
+      <Status st={st} empty={st.status === 'ok' && !list.length ? '아직 기록한 논문이 없어요.' : null}>
+        <p className="muted-inline">{list[0]?.date} 기록</p>
+        <ul className="plain-list">
+          {list.map((p) => (
+            <li key={p.row}>
+              {p.link ? <a className="ellipsis" href={p.link} {...EXTERNAL}>{p.title}</a> : <span className="ellipsis">{p.title}</span>}
+              <span className="muted-inline">{[p.venue, p.year].filter(Boolean).join(' · ')}</span>
+            </li>
+          ))}
+        </ul>
+      </Status>
+    </Box>
+  )
+}
+
 function CalendarCard() {
   const st = useSiteData('events')
   const items = st.data?.items || []
@@ -172,6 +194,7 @@ export default function Dashboard() {
         <AboutCard />
         <PubCard />
         <JournalCard />
+        <PapersCard />
         <section className="card bento-card wide">
           <div className="bento-head"><h2>GitHub 기록</h2></div>
           <GitHubContrib />

@@ -567,3 +567,51 @@ body.img-dragging, body.img-dragging * { cursor: grabbing !important; }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--g400); border-top-color: var(--accent); animation: spin 0.8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .private-note { text-align: center; color: var(--g600); padding: 48px 0; font-size: 16px; }
+
+/* 논문 레이더 (8단계) */
+.form-grid { display: flex; flex-direction: column; gap: 14px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border); }
+.seg-btn { border: 0; background: transparent; color: var(--g700); padding: 6px 12px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 14px; white-space: nowrap; }
+.seg-btn.active { background: var(--card); color: var(--g900); font-weight: 700; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+.seg.small .seg-btn { padding: 4px 10px; font-size: 13px; }
+.seg-gap { width: 1px; background: var(--border); margin: 4px 2px; }
+.google-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border-radius: 12px; background: var(--bg); font-size: 14px; }
+.mapping summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--g700); }
+.mapping-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px; margin: 12px 0; }
+.radar-admin { padding: 16px 20px; margin-bottom: 12px; }
+.radar-admin-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.radar-admin-row .admin-row { margin: 0; flex-wrap: wrap; }
+.radar-admin .hint { display: block; margin: 8px 0 0; }
+.radar-admin .error { margin-top: 8px; }
+.radar-filters { padding: 16px 20px; margin: 12px 0; display: flex; flex-direction: column; gap: 10px; }
+.filter-row { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.filter-row .chips { margin: 0; }
+.filter-label { flex: none; width: 76px; padding-top: 4px; font-size: 13px; font-weight: 700; color: var(--g600); }
+.filter-row.selects { flex-wrap: wrap; align-items: center; }
+.filter-row select { font: inherit; font-size: 14px; color: var(--g900); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 6px 10px; max-width: 100%; }
+.chip-btn.small { padding: 3px 10px; font-size: 13px; }
+.chip.outline { background: transparent; border: 1px solid var(--border); color: var(--g600); }
+.radar-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 12px; }
+.paper-group { margin-bottom: 16px; }
+.paper-date { font-size: 15px; font-weight: 700; margin: 0 0 8px 4px; color: var(--g800); }
+.paper-date span { font-size: 13px; font-weight: 400; color: var(--g500); margin-left: 4px; }
+.paper-list { list-style: none; padding: 0; margin: 0; }
+.paper-item { padding: 14px 0; min-width: 0; }
+.paper-item + .paper-item { border-top: 1px solid var(--border); }
+.paper-head { display: flex; align-items: baseline; gap: 6px; }
+.paper-head .star, .paper-head .badge-private { flex: none; }
+.paper-title { font-weight: 700; font-size: 16px; color: var(--g900); overflow-wrap: anywhere; min-width: 0; }
+.paper-meta { display: block; white-space: normal; margin-top: 2px; }
+.paper-sum { margin: 6px 0 0; font-size: 14px; color: var(--g700); }
+.paper-chips { margin-top: 8px; }
+.paper-admin { margin: 6px 0 0; font-size: 13px; color: #b26b00; }
+:root[data-theme='dark'] .paper-admin { color: #ffcf66; }
+.table-wrap { overflow-x: auto; margin: 8px -8px; }
+.paper-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.paper-table th, .paper-table td { text-align: left; padding: 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+.paper-table th { color: var(--g600); font-weight: 700; white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+@media (max-width: 720px) {
+  .filter-row { flex-direction: column; gap: 6px; }
+  .filter-label { width: auto; padding: 0; }
+}

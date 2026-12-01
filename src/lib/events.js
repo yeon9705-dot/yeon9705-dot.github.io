@@ -7,7 +7,9 @@ export const EVENT_TYPES = {
   milestone: { label: '마일스톤', color: '#00b386' },
   other: { label: '기타', color: '#8b95a1' },
 }
-export const typeOf = (t) => EVENT_TYPES[t] || EVENT_TYPES.other
+// 관리자 브라우저에서만 보이는 구글 캘린더 일정 (일정 추가 분류에는 없음)
+export const GOOGLE_TYPE = { label: '내 Google 일정', color: '#0ea5a4' }
+export const typeOf = (t) => (t === 'google' ? GOOGLE_TYPE : EVENT_TYPES[t] || EVENT_TYPES.other)
 
 // 'YYYY-MM-DD'를 그 지역 날짜 자정으로
 export function parseDay(s) {

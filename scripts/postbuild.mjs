@@ -12,6 +12,7 @@ const SITE_DESC = '누룽지 노트 · 연구 일지와 연구 실적'
 const ROUTES = [
   ['about', '내 소개'],
   ['journal', '연구 일지'],
+  ['papers', '논문 레이더'],
   ['publications', '연구 실적'],
   ['calendar', '캘린더'],
   ['write', '글쓰기'],

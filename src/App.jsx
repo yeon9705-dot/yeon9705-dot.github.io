@@ -9,6 +9,7 @@ import JournalList from './pages/JournalList.jsx'
 import Publications from './pages/Publications.jsx'
 import Calendar from './pages/Calendar.jsx'
 import Write from './pages/Write.jsx'
+import Papers from './pages/Papers.jsx'
 import NotFound from './pages/NotFound.jsx'
 
 // 글 상세는 수식(KaTeX)이 무거워서 따로 불러와요.
@@ -44,6 +45,7 @@ const router = createBrowserRouter([
       { path: '/about', element: <About /> },
       { path: '/journal', element: <JournalList /> },
       { path: '/journal/:id', element: <JournalPost /> },
+      { path: '/papers', element: <Papers /> },
       { path: '/publications', element: <Publications /> },
       { path: '/calendar', element: <Calendar /> },
       { path: '/write', element: <Write /> },
