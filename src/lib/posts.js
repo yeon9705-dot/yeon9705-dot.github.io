@@ -5,6 +5,12 @@ export function visiblePosts(posts) {
   return (Array.isArray(posts) ? posts : []).filter((p) => !p.draft && p.isPublic !== false)
 }
 
+// 목록·홈·이전/다음 글에 쓸 글: 관리자는 비공개(🔒)도 포함, 방문자는 공개만
+export function listPosts(posts, admin) {
+  if (!admin) return visiblePosts(posts)
+  return (Array.isArray(posts) ? posts : []).filter((p) => !p.draft)
+}
+
 const NOTE = '연구 노트'
 const dateCode = (title) => {
   const m = String(title || '').match(/^\s*(\d{6})/)

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react'
 import { createBrowserRouter, RouterProvider, Outlet, useLocation } from 'react-router-dom'
 import Header from './components/Header.jsx'
 import { Toaster } from './components/ui.jsx'
+import SaveStatus from './components/SaveStatus.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import About from './pages/About.jsx'
 import JournalList from './pages/JournalList.jsx'
@@ -30,6 +31,7 @@ function Layout() {
         </div>
       </main>
       <Toaster />
+      <SaveStatus />
     </>
   )
 }

@@ -1,13 +1,27 @@
 // 비공개 글: 별도 private 저장소의 private-posts.json 에만 저장해요.
 // - 관리자일 때만 호출해요. 방문자 화면에서는 이 저장소로 요청 자체가 없어요.
 // - 커밋 직전에 저장소가 실제로 private인지 확인하고, public이거나 확인할 수 없으면 저장을 거부해요.
+import { useSyncExternalStore } from 'react'
 import { gh, GhError, OWNER, PRIVATE_REPO, utf8ToB64, b64ToUtf8, sleep } from './github.js'
 import { getToken, isAdmin, onLogout } from './admin.js'
 
 const R = `/repos/${OWNER}/${PRIVATE_REPO}`
 export const PRIVATE_PATH = 'private-posts.json'
-let cache = null // 메모리에만 둬요 (로그아웃하면 즉시 제거)
-onLogout(() => { cache = null })
+// 메모리에만 둬요 (로그아웃하면 즉시 제거). 관리자 화면이 구독해서 🔒 글을 보여 줘요.
+let cache = null
+let loadError = ''
+const subs = new Set()
+let snap = { posts: null, error: '' }
+function setCache(posts, error = '') {
+  cache = posts
+  loadError = error
+  snap = { posts: cache, error: loadError }
+  subs.forEach((f) => f())
+}
+onLogout(() => setCache(null, ''))
+export function usePrivatePosts() {
+  return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => snap)
+}
 
 function needAdmin() {
   if (!isAdmin()) throw new Error('관리자만 비공개 글을 다룰 수 있어요.')
@@ -55,10 +69,23 @@ export async function loadPrivatePosts() {
   const chk = await checkPrivateRepo()
   if (!chk.ok) throw new Error(chk.message)
   const { posts } = await readFile(token)
-  cache = posts
+  setCache(posts)
   return posts
 }
 export const cachedPrivatePosts = () => cache
+
+// 관리자가 되면 한 번 불러와요. 실패해도 공개 글 화면은 그대로 쓰고, 안내만 남겨요.
+let loading = null
+export function ensurePrivateLoaded() {
+  if (!isAdmin()) return Promise.resolve(null)
+  if (cache) return Promise.resolve(cache)
+  if (!loading) {
+    loading = loadPrivatePosts()
+      .catch((e) => { setCache(null, e.message || '비공개 글을 불러오지 못했어요.'); return null })
+      .finally(() => { loading = null })
+  }
+  return loading
+}
 
 // update(posts) → 새 posts. sha 충돌(409/422)이면 다시 읽고 재시도.
 async function writeWith(update, message) {
@@ -68,12 +95,13 @@ async function writeWith(update, message) {
     if (!chk.ok) throw new Error(chk.message)
     const { posts, sha } = await readFile(token)
     const next = update(posts)
+    if (JSON.stringify(next) === JSON.stringify(posts)) { setCache(posts); return posts } // 바뀐 것이 없으면 쓰지 않아요
     try {
       await gh(`${R}/contents/${PRIVATE_PATH}`, {
         token, method: 'PUT',
         body: { message, content: utf8ToB64(`${JSON.stringify(next, null, 2)}\n`), ...(sha ? { sha } : {}) },
       })
-      cache = next
+      setCache(next)
       return next
     } catch (e) {
       if (e instanceof GhError && (e.status === 409 || e.status === 422) && attempt < 3) {

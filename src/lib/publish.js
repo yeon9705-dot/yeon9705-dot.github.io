@@ -43,6 +43,7 @@ export async function commitWith(build, message) {
         },
       }
       const { files, result } = await build(ctx)
+      if (!files.length) return { commitSha: null, result, attempts: attempt + 1 } // 바뀐 것이 없으면 커밋하지 않아요
       const bin = files.filter((f) => f.base64)
       const shas = await limitAll(bin, 4, (f) => gh(`${R}/git/blobs`, { token, method: 'POST', body: { content: f.base64, encoding: 'base64' } }).then((b) => b.sha))
       const blobSha = new Map(bin.map((f, i) => [f.path, shas[i]]))
@@ -87,6 +88,8 @@ export async function publishPosts({ upsert = [], remove = [] }, message) {
     const raw = await ctx.readText(POSTS_PATH)
     const latest = raw ? JSON.parse(raw) : []
     const before = new Map(latest.map((p) => [String(p.id), p]))
+    // 지울 글이 이미 없고 올릴 글도 없으면 커밋하지 않아요 (비공개 저장 때 「공개본이 있으면 내리기」)
+    if (!prepared.length && !remove.some((id) => before.has(String(id)))) return { files: [], result: { posts: latest, published: [], removedImages: [], unchanged: true } }
     let merged = latest.filter((p) => !remove.map(String).includes(String(p.id)))
     for (const p of prepared) {
       const i = merged.findIndex((x) => String(x.id) === String(p.id))
@@ -113,6 +116,29 @@ export async function publishPosts({ upsert = [], remove = [] }, message) {
 }
 
 export const removePosts = (ids, message) => publishPosts({ remove: ids }, message || `글 삭제: ${ids.join(', ')}`)
+
+// 공개 저장소의 파일 하나 → base64 (1MB 넘으면 blob API로). ref를 주면 그 커밋 기준.
+export async function readPublicFileB64(path, ref) {
+  const token = needToken()
+  const meta = await gh(`${R}/contents/${path}${ref ? `?ref=${ref}` : ''}`, { token })
+  if (meta.content) return meta.content.replace(/\s/g, '')
+  const blob = await gh(`${R}/git/blobs/${meta.sha}`, { token })
+  return String(blob.content || '').replace(/\s/g, '')
+}
+
+// 지금은 없는 파일을 Git 기록에서 찾기: 그 경로를 마지막으로 바꾼 커밋(= 삭제 커밋)의 부모에서 읽어요.
+export async function readDeletedPublicFileB64(path) {
+  const token = needToken()
+  const list = await gh(`${R}/commits?path=${encodeURIComponent(path)}&per_page=1`, { token })
+  const parent = list?.[0]?.parents?.[0]?.sha
+  if (!parent) return null
+  try {
+    return await readPublicFileB64(path, parent)
+  } catch (e) {
+    if (e instanceof GhError && e.status === 404) return null
+    throw e
+  }
+}
 
 // 공개 데이터 JSON(about, publications, events) 커밋. update(latest) → 새 데이터
 export async function commitSiteData(name, update, message) {

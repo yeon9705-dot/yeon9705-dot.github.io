@@ -10,9 +10,11 @@ import BackToTop from '../components/BackToTop.jsx'
 import AdminOnly from '../components/AdminOnly.jsx'
 import { Confirm } from '../components/Modal.jsx'
 import { toast } from '../components/ui.jsx'
-import { usePosts, markPending } from '../lib/store.js'
-import { removePosts } from '../lib/publish.js'
-import { visiblePosts, sortPosts, formatDate } from '../lib/posts.js'
+import VisibilitySwitch from '../components/VisibilitySwitch.jsx'
+import { usePosts } from '../lib/store.js'
+import { useAdmin } from '../lib/admin.js'
+import { enqueue } from '../lib/saveQueue.js'
+import { listPosts, sortPosts, formatDate } from '../lib/posts.js'
 import { SITE } from '../config.js'
 
 // 링크는 http(s)·상대 주소만 남기고, 바깥 링크에는 새 창 + noreferrer
@@ -40,9 +42,10 @@ export default function JournalPost() {
   const { id } = useParams()
   const st = usePosts()
   const nav = useNavigate()
+  const admin = useAdmin().status === 'admin'
   const [askDelete, setAskDelete] = useState(false)
-  const [deleting, setDeleting] = useState(false)
-  const list = useMemo(() => sortPosts(visiblePosts(st.posts)), [st.posts])
+  const [askPublic, setAskPublic] = useState(false)
+  const list = useMemo(() => sortPosts(listPosts(st.posts, admin)), [st.posts, admin])
   const idx = list.findIndex((p) => String(p.id) === id)
   const post = idx >= 0 ? list[idx] : null
   const clean = useMemo(() => (post ? sanitize(post.html) : ''), [post])
@@ -53,7 +56,8 @@ export default function JournalPost() {
 
   useEffect(() => {
     if (post) document.title = `${post.title} · ${SITE.name}`
-  }, [post])
+    else if (!admin && st.status === 'ok') document.title = `연구 일지 · ${SITE.name}`
+  }, [post, admin, st.status])
 
   // 본문을 넣은 뒤: 수식 그리기, 소제목 id 붙이기, 사진 목록 만들기
   useEffect(() => {
@@ -82,6 +86,17 @@ export default function JournalPost() {
 
   if (st.status === 'loading') return <Page><Card><Empty>불러오고 있어요.</Empty></Card></Page>
   if (!post) {
+    if (!admin && st.status === 'ok') {
+      // 방문자: 비공개 글과 지운 글을 구분할 수 없게, 제목 없이 같은 문구만 보여 줘요.
+      return (
+        <Page>
+          <Card>
+            <p className="private-note">비공개 연구 일지입니다</p>
+            <p className="center"><Link to="/journal">연구 일지 목록으로</Link></p>
+          </Card>
+        </Page>
+      )
+    }
     return (
       <Page title="연구 일지">
         <Card>
@@ -92,17 +107,16 @@ export default function JournalPost() {
     )
   }
 
-  async function doDelete() {
-    setDeleting(true)
-    try {
-      await removePosts([post.id], `글 삭제: ${post.title}`)
-      markPending('remove', null, post.id)
-      toast('삭제했어요. 방문자 화면에서는 1~2분 뒤 사라져요')
-      nav('/journal')
-    } catch (e) {
-      toast(`삭제하지 못했어요: ${e.message}`)
-      setDeleting(false)
-    }
+  const isPrivate = post.isPublic === false
+  function doDelete() {
+    enqueue('delete', { id: post.id, title: post.title }, { wasPrivate: isPrivate })
+    toast('삭제를 시작했어요. 방문자 화면에서는 1~2분 뒤 사라져요')
+    nav('/journal')
+  }
+  // 글 상세의 공개/비공개 전환: 내용은 그대로, 공개 범위만 바꿔 저장해요.
+  function setVisibility(pub) {
+    enqueue('save', { ...post, isPublic: pub, updatedAt: new Date().toISOString() }, { wasPrivate: isPrivate })
+    toast(pub ? '공개로 바꾸고 있어요' : '비공개로 바꾸고 있어요. 공개본은 비공개 저장이 끝난 뒤 내려요')
   }
 
   const newer = idx > 0 ? list[idx - 1] : null
@@ -118,10 +132,13 @@ export default function JournalPost() {
             <span>{formatDate(post.createdAt)}</span>
             {post.updatedAt && post.updatedAt !== post.createdAt && <span>수정 {formatDate(post.updatedAt)}</span>}
             {(post.tags || []).map((t) => <Link key={t} to={`/journal?q=${encodeURIComponent(t)}`} className="tag">#{t}</Link>)}
-            {st.pendingIds.has(String(post.id)) && <span className="badge-pending">배포 대기</span>}
+            {isPrivate && <span className="badge-private" aria-label="비공개 글">🔒 비공개</span>}
+            {st.savingIds.has(String(post.id)) ? <span className="badge-pending">저장 중</span>
+              : st.pendingIds.has(String(post.id)) && <span className="badge-pending">배포 대기</span>}
           </div>
           <AdminOnly>
             <div className="admin-row">
+              <VisibilitySwitch value={!isPrivate} onChange={(pub) => (pub ? setAskPublic(true) : setVisibility(false))} />
               <Link to={`/write/${encodeURIComponent(post.id)}`} className="tag-link" aria-label="이 글 수정">수정</Link>
               <button className="tag-link danger" onClick={() => setAskDelete(true)} aria-label="이 글 삭제">삭제</button>
             </div>
@@ -146,8 +163,12 @@ export default function JournalPost() {
       <BackToTop />
       {lb >= 0 && images.length > 0 && <Lightbox images={images} index={lb} onIndex={setLb} onClose={() => setLb(-1)} />}
       {askDelete && (
-        <Confirm title="글 삭제" danger okLabel="삭제" busy={deleting} onOk={doDelete} onClose={() => setAskDelete(false)}
+        <Confirm title="글 삭제" danger okLabel="삭제" onOk={doDelete} onClose={() => setAskDelete(false)}
           message={`「${post.title}」을(를) 지울까요? 다른 글에서 쓰지 않는 사진도 함께 지워져요.`} />
+      )}
+      {askPublic && (
+        <Confirm title="공개로 바꾸기" okLabel="공개" onOk={() => { setAskPublic(false); setVisibility(true) }} onClose={() => setAskPublic(false)}
+          message="공개로 바꾸면 누구나 볼 수 있고, 나중에 다시 비공개로 바꿔도 Git 기록에 남아요." />
       )}
     </Page>
   )

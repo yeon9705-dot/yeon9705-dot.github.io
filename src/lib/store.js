@@ -4,6 +4,8 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { useSiteData, loadSiteData } from './siteData.js'
 import { useAdmin } from './admin.js'
+import { usePrivatePosts } from './privateNotes.js'
+import { useSaveQueue } from './saveQueue.js'
 
 const KEY = 'publish-pending'
 const subs = new Set()
@@ -27,6 +29,14 @@ export function markPending(op, post, id) {
   setTimeout(() => loadSiteData('posts', true), 60000) // 1분 뒤 배포본 다시 확인
 }
 
+// 기록 하나 지우기 (비공개로 바꾼 글의 옛 공개본 기록이 비공개 글을 덮지 않게)
+export function clearPending(id) {
+  const pend = read()
+  if (!(String(id) in pend)) return
+  delete pend[String(id)]
+  write(pend)
+}
+
 // 배포본이 따라잡은 기록 정리
 function reconcile(remote) {
   const pend = read()
@@ -43,22 +53,34 @@ function reconcile(remote) {
   if (changed) write(pend)
 }
 
-// 화면이 쓰는 글 목록: 방문자는 배포본 그대로, 관리자는 배포 대기 기록을 덮어서 보여 줘요.
+// 화면이 쓰는 글 목록.
+// - 방문자: 배포본(posts.json) 그대로. 비공개 글은 애초에 여기 없어요.
+// - 관리자: 배포본 → 비공개 글(🔒) → 배포 대기 기록 → 저장 대기열 순서로 덮어서, 방금 저장한 내용이 바로 보여요.
 export function usePosts() {
   const st = useSiteData('posts')
   const admin = useAdmin()
   const pending = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => snapshot)
+  const priv = usePrivatePosts()
+  const queue = useSaveQueue()
   return useMemo(() => {
     const remote = Array.isArray(st.data) ? st.data : []
     if (st.status === 'ok') queueMicrotask(() => reconcile(remote))
-    if (admin.status !== 'admin') return { status: st.status, posts: remote, pendingIds: new Set() }
+    const none = new Set()
+    if (admin.status !== 'admin') return { status: st.status, posts: remote, pendingIds: none, savingIds: none, privateError: '' }
     const map = new Map(remote.map((p) => [String(p.id), p]))
+    for (const p of priv.posts || []) map.set(String(p.id), { ...p, isPublic: false })
     const ids = new Set()
     for (const [id, r] of Object.entries(pending)) {
       ids.add(id)
       if (r.op === 'remove') map.delete(id)
       else if (r.post) map.set(id, r.post)
     }
-    return { status: st.status, posts: [...map.values()], pendingIds: ids }
-  }, [st, admin.status, pending])
+    const saving = new Set()
+    for (const it of queue.items) {
+      saving.add(it.postId)
+      if (it.kind === 'delete') map.delete(it.postId)
+      else map.set(it.postId, { ...it.post, isPublic: it.target !== 'private' })
+    }
+    return { status: st.status, posts: [...map.values()], pendingIds: ids, savingIds: saving, privateError: priv.error }
+  }, [st, admin.status, pending, priv, queue])
 }

@@ -13,7 +13,8 @@ import { toast } from '../components/ui.jsx'
 import { CATEGORIES } from '../config.js'
 import { saveDraft, loadDraft, clearDraft } from '../lib/drafts.js'
 import { exportJson, exportMarkdown, parseJson, parseMarkdown, readFile, readDataUrl } from '../lib/exportImport.js'
-import { markPending } from '../lib/store.js'
+import { enqueue } from '../lib/saveQueue.js'
+import VisibilitySwitch from '../components/VisibilitySwitch.jsx'
 import { editorImageSrc } from '../lib/image.js'
 import { attachImageDrag } from './imageDrag.js'
 import MathRibbon from './math/MathRibbon.jsx'
@@ -26,6 +27,7 @@ const newPostId = () => {
   const ymd = `${String(d.getFullYear()).slice(2)}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
   return `${ymd}-${Math.random().toString(36).slice(2, 6)}`
 }
+const isNewPost = (post) => !post
 const splitTags = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean)
 
 function counts(text) {
@@ -41,13 +43,17 @@ export default function EditorPage({ post }) {
   const [title, setTitle] = useState(post?.title || '')
   const [category, setCategory] = useState(post?.category || CATEGORIES[0])
   const [tags, setTags] = useState((post?.tags || []).join(', '))
+  // 공개 범위: 새 글은 공개가 기본. 처음 불러올 때의 범위는 전환 처리(비공개 사본 지우기 등)에 써요.
+  const [isPublic, setIsPublic] = useState(post ? post.isPublic !== false : true)
+  const wasPrivate = useRef(post?.isPublic === false)
+  const idRef = useRef(post?.id || newPostId()) // 새 글도 첫 저장 뒤 같은 id를 계속 써요
+  const savedOnce = useRef(!isNewPost(post))
   const [baseline, setBaseline] = useState(null) // 마지막으로 발행(또는 불러온) 상태
   const [draft, setDraft] = useState(null) // 복구 안내용
   const [linkOpen, setLinkOpen] = useState(false)
   const [linkUrl, setLinkUrl] = useState('')
   const [divider, setDivider] = useState(null)
   const [tablePos, setTablePos] = useState(null)
-  const [busy, setBusy] = useState(false)
   const [askDelete, setAskDelete] = useState(false)
   const [, force] = useState(0)
   const [ready, setReady] = useState(false)
@@ -99,7 +105,7 @@ export default function EditorPage({ post }) {
   })
 
   const ok = ready && editor && !editor.isDestroyed
-  const snapshot = useCallback(() => JSON.stringify({ title, category, tags, html: ok ? editor.getHTML() : '' }), [title, category, tags, editor, ok])
+  const snapshot = useCallback(() => JSON.stringify({ title, category, tags, isPublic, html: ok ? editor.getHTML() : '' }), [title, category, tags, isPublic, editor, ok])
 
   // 처음 상태 = 기준선
   useEffect(() => {
@@ -132,12 +138,18 @@ export default function EditorPage({ post }) {
     return () => clearInterval(t)
   }, [ok, snapshot, baseline, draftKey, draft])
 
-  // Ctrl+S: 임시저장 (7단계 전까지)
-  saveRef.current = async () => {
+  // 임시저장 (이 브라우저에만)
+  async function saveLocal() {
     const s = snapshot()
     lastSaved.current = s
     const where = await saveDraft(draftKey, JSON.parse(s))
     toast(where === 'idb' ? '임시저장했어요 (브라우저 DB)' : '임시저장했어요')
+  }
+  // Ctrl+S: 공개 글은 임시저장만, 비공개 글은 비공개 저장(에디터에 머묾)
+  saveRef.current = async () => {
+    if (isPublic) return saveLocal()
+    if (save({ stay: true })) toast('비공개 저장을 시작했어요')
+    return undefined
   }
   linkRef.current = () => {
     setLinkUrl(editor?.getAttributes('link').href || '')
@@ -193,52 +205,46 @@ export default function EditorPage({ post }) {
     setLinkOpen(false)
   }
 
-  async function publish() {
-    if (!title.trim()) { toast('제목을 입력해 주세요'); return }
-    setBusy(true)
+  // 저장: 대기열에 넣고 바로 글 화면으로 (커밋은 뒤에서). stay면 에디터에 머묾(Ctrl+S 비공개 저장).
+  const createdAt = useRef(post?.createdAt || null)
+  function save({ stay = false } = {}) {
+    if (!title.trim()) { toast('제목을 입력해 주세요'); return false }
     const now = new Date().toISOString()
+    if (!createdAt.current) createdAt.current = now
     const p = {
       ...(post || {}),
-      id: post?.id || newPostId(),
+      id: idRef.current,
       title: title.trim(),
       category,
       tags: splitTags(tags),
-      createdAt: post?.createdAt || now,
+      createdAt: createdAt.current,
       updatedAt: now,
       draft: false,
-      isPublic: true,
+      isPublic,
       html: editor.getHTML(),
     }
-    try {
-      const { publishPosts } = await import('../lib/publish.js')
-      const { result } = await publishPosts({ upsert: [p] }, `${isNew ? '글 발행' : '글 수정'}: ${p.title}`)
-      markPending('upsert', result.published[0])
-      await clearDraft(draftKey)
-      leaving.current = true
-      toast(isNew ? '발행했어요. 방문자 화면에는 1~2분 뒤 보여요' : '수정했어요. 방문자 화면에는 1~2분 뒤 보여요')
-      nav(`/journal/${encodeURIComponent(p.id)}`)
-    } catch (e) {
-      toast(`발행하지 못했어요: ${e.message}`)
-      setBusy(false)
+    enqueue('save', p, { wasPrivate: wasPrivate.current, isNew: !savedOnce.current })
+    savedOnce.current = true
+    wasPrivate.current = !isPublic // 다음 저장 기준
+    clearDraft(draftKey)
+    if (stay) {
+      setBaseline(snapshot())
+      return true
     }
+    leaving.current = true
+    toast(isPublic ? '저장을 시작했어요. 방문자 화면에는 1~2분 뒤 보여요' : '비공개 저장을 시작했어요')
+    nav(`/journal/${encodeURIComponent(p.id)}`)
+    return true
   }
 
-  async function remove() {
-    setBusy(true)
-    try {
-      const { removePosts } = await import('../lib/publish.js')
-      await removePosts([post.id], `글 삭제: ${post.title}`)
-      markPending('remove', null, post.id)
-      await clearDraft(draftKey)
-      leaving.current = true
-      toast('삭제했어요')
-      nav('/journal')
-    } catch (e) {
-      toast(`삭제하지 못했어요: ${e.message}`)
-      setBusy(false)
-      setAskDelete(false)
-    }
+  function remove() {
+    enqueue('delete', { id: post.id, title: post.title }, { wasPrivate: post.isPublic === false })
+    clearDraft(draftKey)
+    leaving.current = true
+    toast('삭제를 시작했어요')
+    nav('/journal')
   }
+  const saveLabel = !isPublic ? '비공개 저장' : (!savedOnce.current || wasPrivate.current) ? '공개 게시' : '수정 발행'
 
   async function importFile(file) {
     try {
@@ -285,6 +291,7 @@ export default function EditorPage({ post }) {
             {[...new Set([...CATEGORIES, category])].map((x) => <option key={x} value={x}>{x}</option>)}
           </select>
           <input value={tags} onChange={(e) => setTags(e.target.value)} placeholder="태그 (쉼표로 구분)" aria-label="태그" />
+          <VisibilitySwitch value={isPublic} onChange={setIsPublic} />
         </div>
       </div>
       <div className="toolbar-wrap">
@@ -305,9 +312,9 @@ export default function EditorPage({ post }) {
           </label>
           <button className="btn" onClick={() => exportJson(current())} aria-label="JSON으로 내보내기">JSON</button>
           <button className="btn" onClick={() => exportMarkdown(current())} aria-label="Markdown으로 내보내기">MD</button>
-          <button className="btn" onClick={() => saveRef.current()} aria-label="임시저장 (Ctrl+S)">임시저장</button>
-          {!isNew && <button className="btn danger-outline" onClick={() => setAskDelete(true)} aria-label="글 삭제" disabled={busy}>삭제</button>}
-          <button className="btn primary" onClick={publish} disabled={busy} aria-label={isNew ? '발행' : '수정 발행'}>{busy ? '처리 중…' : isNew ? '발행' : '수정 발행'}</button>
+          <button className="btn" onClick={saveLocal} aria-label="임시저장">임시저장</button>
+          {!isNew && <button className="btn danger-outline" onClick={() => setAskDelete(true)} aria-label="글 삭제">삭제</button>}
+          <button className="btn primary" onClick={() => save()} aria-label={saveLabel}>{saveLabel}</button>
         </div>
       </div>
 
@@ -335,7 +342,7 @@ export default function EditorPage({ post }) {
         </Modal>
       )}
       {askDelete && (
-        <Confirm title="글 삭제" danger okLabel="삭제" busy={busy} onOk={remove} onClose={() => setAskDelete(false)}
+        <Confirm title="글 삭제" danger okLabel="삭제" onOk={remove} onClose={() => setAskDelete(false)}
           message={`「${post.title}」을(를) 지울까요? 다른 글에서 쓰지 않는 사진도 함께 지워져요.`} />
       )}
     </div>

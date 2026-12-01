@@ -3,7 +3,8 @@ import Page from '../components/Page.jsx'
 import GitHubContrib from '../components/GitHubContrib.jsx'
 import { useSiteData } from '../lib/siteData.js'
 import { usePosts } from '../lib/store.js'
-import { visiblePosts, sortPosts, thumbnail, formatDate } from '../lib/posts.js'
+import { listPosts, sortPosts, thumbnail, formatDate } from '../lib/posts.js'
+import { useAdmin } from '../lib/admin.js'
 import { thisWeek, eventsOn, upcoming, dday, typeOf, sameDay, today } from '../lib/events.js'
 import { safeUrl, EXTERNAL } from '../security.js'
 
@@ -95,7 +96,8 @@ function PubCard() {
 
 function JournalCard() {
   const st = usePosts()
-  const posts = sortPosts(visiblePosts(st.posts)).slice(0, 4)
+  const admin = useAdmin().status === 'admin'
+  const posts = sortPosts(listPosts(st.posts, admin)).slice(0, 4)
   return (
     <Box title="최근 연구 일지" to="/journal" wide>
       <Status st={st} empty={st.status === 'ok' && !posts.length ? '아직 공개된 연구 일지가 없어요.' : null}>
@@ -109,7 +111,7 @@ function JournalCard() {
                   <div className="journal-mini-text">
                     <span className="cat">{p.category}</span>
                     <strong className="ellipsis">{p.title}</strong>
-                    <span className="muted-inline">{formatDate(p.createdAt)}</span>
+                    <span className="muted-inline">{formatDate(p.createdAt)}{p.isPublic === false && <span className="badge-private" aria-label="비공개 글"> 🔒 비공개</span>}</span>
                   </div>
                 </Link>
               </li>
