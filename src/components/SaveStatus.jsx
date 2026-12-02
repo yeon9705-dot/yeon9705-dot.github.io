@@ -8,12 +8,14 @@ import { ensurePrivateLoaded } from '../lib/privateNotes.js'
 import { useSaveQueue, kick, refresh, retry, discard, adopt, busyHere, TAB } from '../lib/saveQueue.js'
 import Modal from './Modal.jsx'
 import { runExpiryCheck } from './TrashModal.jsx'
+import { useTrashQueue, trashBusy } from '../lib/trashQueue.js'
 
 const titleOf = (it) => it.post?.title || it.postId
 
 export default function SaveStatus() {
   const admin = useAdmin().status === 'admin'
   const q = useSaveQueue()
+  const tq = useTrashQueue()
   const [conflicts, setConflicts] = useState(null) // 이어서 저장 전 「더 새로운 저장본」 확인
   const [checking, setChecking] = useState(false)
 
@@ -24,7 +26,7 @@ export default function SaveStatus() {
   }, [admin])
 
   useEffect(() => {
-    const on = (e) => { if (busyHere()) { e.preventDefault(); e.returnValue = '' } }
+    const on = (e) => { if (busyHere() || trashBusy()) { e.preventDefault(); e.returnValue = '' } }
     window.addEventListener('beforeunload', on)
     return () => window.removeEventListener('beforeunload', on)
   }, [])
@@ -48,9 +50,16 @@ export default function SaveStatus() {
     }
   }
 
-  if (!failed && !active.length && !orphans.length && !conflicts) return null
+  // 휴지통 작업 알약: 「저장 중...」 → 「✓ 저장됨」(2초) → 사라짐
+  const pill = tq.phase !== 'idle' && (
+    <div className={`trash-pill${tq.phase === 'saved' ? ' done' : ''}${failed || active.length || orphans.length ? ' stacked' : ''}`} role="status" aria-live="polite">
+      {tq.phase === 'saving' ? <><span className="spinner" aria-hidden="true" />저장 중...</> : '✓ 저장됨'}
+    </div>
+  )
+  if (!failed && !active.length && !orphans.length && !conflicts) return pill || null
   return (
     <>
+      {pill}
       <div className="save-chip" role="status" aria-live="polite">
         {failed ? (
           <>

@@ -14,6 +14,7 @@ import { CATEGORIES } from '../config.js'
 import { saveDraft, loadDraft, clearDraft } from '../lib/drafts.js'
 import { exportJson, exportMarkdown, parseJson, parseMarkdown, readFile, readDataUrl } from '../lib/exportImport.js'
 import { enqueue } from '../lib/saveQueue.js'
+import { trashPost } from '../lib/trashQueue.js'
 import VisibilitySwitch from '../components/VisibilitySwitch.jsx'
 import { editorImageSrc } from '../lib/image.js'
 import { attachImageDrag } from './imageDrag.js'
@@ -252,10 +253,10 @@ export default function EditorPage({ post }) {
   }
 
   function remove() {
-    enqueue('delete', { id: post.id, title: post.title }, { wasPrivate: post.isPublic === false })
+    trashPost(post) // 화면은 바로 바뀌고 커밋은 뒤에서
     clearDraft(draftKey)
     leaving.current = true
-    toast('휴지통으로 옮기고 있어요')
+    toast('휴지통으로 옮겼어요')
     nav('/journal')
   }
   const saveLabel = !isPublic ? '비공개 저장' : (!savedOnce.current || wasPrivate.current) ? '공개 게시' : '수정 발행'

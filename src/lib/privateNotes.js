@@ -22,11 +22,7 @@ onLogout(() => setCache(null, ''))
 export function usePrivatePosts() {
   return useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => snap)
 }
-// 휴지통 글 (isDeleted). 관리자 메모리에만 있어요.
-export function useTrashPosts() {
-  const s = usePrivatePosts()
-  return (s.posts || []).filter((p) => p.isDeleted)
-}
+
 
 function needAdmin() {
   if (!isAdmin()) throw new Error('관리자만 비공개 글을 다룰 수 있어요.')

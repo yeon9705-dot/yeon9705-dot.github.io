@@ -8,7 +8,7 @@ import { useAdmin } from '../lib/admin.js'
 import { CATEGORIES } from '../config.js'
 import { Icon } from '../components/ui.jsx'
 import TrashModal from '../components/TrashModal.jsx'
-import { useTrashPosts } from '../lib/privateNotes.js'
+import { useTrashPosts } from '../lib/trashQueue.js'
 
 const PER = 10
 const plain = (html) => plainText(html).toLowerCase()

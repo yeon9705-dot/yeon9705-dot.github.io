@@ -83,76 +83,76 @@ export async function latestVersions(ids) {
   return out
 }
 
-// 최신 커밋의 posts.json에서 글 하나 (없으면 null)
-async function readPublicPost(id) {
-  const { commitWith, POSTS_PATH } = await import('./publish.js')
-  let found = null
-  await commitWith(async (ctx) => {
-    const raw = await ctx.readText(POSTS_PATH)
-    found = (raw ? JSON.parse(raw) : []).find((p) => String(p.id) === String(id)) || null
-    return { files: [], result: null } // 읽기만
-  })
-  return found
-}
-
 const sameId = (a, b) => String(a) === String(b)
 
-// 휴지통으로 이동. 순서: (공개 글이면 사진을 data URL로) → 비공개 저장소에 저장 성공 → 그다음 공개본 삭제.
-export async function moveToTrash(id) {
+// 최신 posts.json 전체
+async function readPublicPosts() {
+  const { commitWith, POSTS_PATH } = await import('./publish.js')
+  let list = []
+  await commitWith(async (ctx) => {
+    const raw = await ctx.readText(POSTS_PATH)
+    list = raw ? JSON.parse(raw) : []
+    return { files: [], result: null } // 읽기만
+  })
+  return list
+}
+
+// 휴지통 작업 묶음을 커밋 (비공개 저장소 1개 + 공개 글이 있으면 공개 저장소 1개)
+// ops: [{ kind: 'trash' | 'restore' | 'purge', id }]
+// 이동 순서: (공개 글이면 사진을 data URL로) → 비공개 저장소에 저장 성공 → 그다음 공개본 삭제.
+// 사진을 하나라도 못 읽으면 아무것도 쓰지 않고 멈춰요. 공개본 삭제가 실패하면 공개본이 그대로인 글의 휴지통 사본을 되돌려요.
+export async function applyTrashOps(ops) {
   const deletedAt = new Date().toISOString()
-  const pub = await readPublicPost(id)
-  let trashCopy = null
-  if (pub) {
-    const html = await inlinePublicImages(pub.html) // 사진을 하나라도 못 읽으면 여기서 멈춤 → 아무것도 안 바뀜
-    trashCopy = { ...pub, html, isPublic: false, isDeleted: true, deletedAt, wasPublic: true }
-  }
-  await writeWith((list) => {
-    const i = list.findIndex((x) => sameId(x.id, id))
-    if (i >= 0) {
-      const next = [...list]
-      next[i] = { ...list[i], isPublic: false, isDeleted: true, deletedAt, wasPublic: !!pub || !!list[i].wasPublic }
-      return next
+  const byId = new Map(ops.map((o) => [String(o.id), o]))
+  const trashIds = ops.filter((o) => o.kind === 'trash').map((o) => String(o.id))
+  const copies = new Map()
+  if (trashIds.length) {
+    const pub = new Map((await readPublicPosts()).map((p) => [String(p.id), p]))
+    for (const id of trashIds) {
+      const p = pub.get(id)
+      if (!p) continue
+      try {
+        copies.set(id, { ...p, html: await inlinePublicImages(p.html), isPublic: false, isDeleted: true, deletedAt, wasPublic: true })
+      } catch (e) {
+        throw new Error(`「${p.title}」 ${e.message}`)
+      }
     }
-    return trashCopy ? [...list, trashCopy] : list
-  }, `휴지통으로 이동: ${id}`)
-  if (!pub) return { unpublished: false, wasPublic: false }
+  }
+  const n = { trash: 0, restore: 0, purge: 0 }
+  ops.forEach((o) => { n[o.kind] += 1 })
+  const msg = Object.entries(n).filter(([, c]) => c).map(([k, c]) => `${{ trash: '휴지통으로 이동', restore: '복원', purge: '영구 삭제' }[k]} ${c}`).join(', ')
+  await writeWith((list) => {
+    const next = []
+    for (const x of list) {
+      const op = byId.get(String(x.id))
+      if (!op) { next.push(x); continue }
+      if (op.kind === 'trash') next.push({ ...x, isPublic: false, isDeleted: true, deletedAt, wasPublic: copies.has(String(x.id)) || !!x.wasPublic })
+      else if (op.kind === 'restore') {
+        if (!x.isDeleted) { next.push(x); continue }
+        const { isDeleted, deletedAt: d, wasPublic, ...rest } = x
+        next.push({ ...rest, isPublic: false })
+      } else if (!x.isDeleted) next.push(x) // purge: 아직 휴지통에 있는 글만 지움
+    }
+    for (const [id, c] of copies) if (!next.some((x) => sameId(x.id, id))) next.push(c)
+    return next
+  }, `휴지통: ${msg}`)
+  const pubIds = [...copies.keys()]
+  if (!pubIds.length) return { unpublished: [] }
   try {
-    const r = await publishPosts({ remove: [id] }, `글 삭제(휴지통): ${id}`)
-    return { unpublished: !r.result.unchanged, wasPublic: true }
+    const r = await publishPosts({ remove: pubIds }, `글 삭제(휴지통): ${pubIds.join(', ')}`)
+    return { unpublished: r.result.unchanged ? [] : pubIds }
   } catch (e) {
-    // 공개본이 그대로면 휴지통 사본도 되돌려요 (같은 글이 두 곳에 남지 않게)
-    let still = true
-    try { still = !!(await readPublicPost(id)) } catch (e2) { /* 확인 못 하면 그대로라고 봐요 */ }
-    if (!still) return { unpublished: true, wasPublic: true }
+    let still = new Set(pubIds)
     try {
-      await writeWith((list) => list.filter((x) => !(sameId(x.id, id) && x.isDeleted && x.deletedAt === deletedAt)), `휴지통 이동 취소: ${id}`)
+      const now = new Set((await readPublicPosts()).map((p) => String(p.id)))
+      still = new Set(pubIds.filter((id) => now.has(id)))
+    } catch (e2) { /* 확인 못 하면 그대로라고 봐요 */ }
+    if (!still.size) return { unpublished: pubIds }
+    try {
+      await writeWith((list) => list.filter((x) => !(still.has(String(x.id)) && x.isDeleted && x.deletedAt === deletedAt)), `휴지통 이동 취소: ${[...still].join(', ')}`)
     } catch (e3) { /* 되돌리지 못해도 공개본은 남아 있어요 */ }
     throw new Error(`공개본을 내리지 못해서 휴지통으로 옮기지 않았어요: ${e.message}`)
   }
-}
-
-// 복원: 항상 비공개 글로 돌아와요.
-export async function restoreFromTrash(id) {
-  let wasPublic = false
-  await writeWith((list) => list.map((x) => {
-    if (!sameId(x.id, id) || !x.isDeleted) return x
-    wasPublic = !!x.wasPublic
-    const { isDeleted, deletedAt, wasPublic: w, ...rest } = x
-    return { ...rest, isPublic: false }
-  }), `휴지통에서 복원: ${id}`)
-  return { wasPublic }
-}
-
-// 영구 삭제 (최신 파일에서 아직 휴지통에 있는 글만)
-export async function purgeTrash(ids) {
-  const want = new Set(ids.map(String))
-  let count = 0
-  await writeWith((list) => {
-    const next = list.filter((x) => !(x.isDeleted && want.has(String(x.id))))
-    count = list.length - next.length
-    return next
-  }, ids.length === 1 ? `영구 삭제: ${ids[0]}` : `휴지통 비우기: ${ids.length}개`)
-  return count
 }
 
 // 30일 자동 삭제: 커밋 직전의 최신 파일에서 다시 판정해요 (다른 기기에서 복원한 글은 지우지 않음)

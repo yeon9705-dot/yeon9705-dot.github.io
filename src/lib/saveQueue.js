@@ -78,7 +78,8 @@ export function enqueue(kind, post, { wasPrivate = false, isNew = false } = {}) 
 
 async function run(item) {
   const v = await import('./visibility.js')
-  if (item.kind === 'delete') return v.moveToTrash(item.postId)
+  // 예전 버전이 남긴 삭제 항목: 휴지통 이동으로 처리
+  if (item.kind === 'delete') return v.applyTrashOps([{ kind: 'trash', id: item.postId }]).then((r) => ({ unpublished: r.unpublished.length > 0 }))
   if (item.target === 'private') return v.savePrivate(item.post)
   return v.savePublic(item.post, { wasPrivate: item.wasPrivate, isNew: item.isNew })
 }

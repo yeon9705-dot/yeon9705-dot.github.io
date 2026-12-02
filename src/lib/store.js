@@ -6,6 +6,7 @@ import { useSiteData, loadSiteData } from './siteData.js'
 import { useAdmin } from './admin.js'
 import { usePrivatePosts } from './privateNotes.js'
 import { useSaveQueue } from './saveQueue.js'
+import { useTrashQueue } from './trashQueue.js'
 
 const KEY = 'publish-pending'
 const subs = new Set()
@@ -62,6 +63,7 @@ export function usePosts() {
   const pending = useSyncExternalStore((f) => { subs.add(f); return () => subs.delete(f) }, () => snapshot)
   const priv = usePrivatePosts()
   const queue = useSaveQueue()
+  const tq = useTrashQueue()
   return useMemo(() => {
     const remote = Array.isArray(st.data) ? st.data : []
     if (st.status === 'ok') queueMicrotask(() => reconcile(remote))
@@ -88,6 +90,11 @@ export function usePosts() {
       if (it.kind === 'delete') map.delete(it.postId)
       else map.set(it.postId, { ...it.post, isPublic: it.target !== 'private' })
     }
+    // 휴지통 작업 덧씌움: 휴지통·영구 삭제는 숨기고, 복원은 비공개 글로 바로 보여요
+    for (const [id, o] of tq.overlay) {
+      if (o.state === 'live') map.set(id, { ...o.post, isPublic: false, isDeleted: undefined, deletedAt: undefined })
+      else map.delete(id)
+    }
     return { status: st.status, posts: [...map.values()], pendingIds: ids, savingIds: saving, privateError: priv.error }
-  }, [st, admin.status, pending, priv, queue])
+  }, [st, admin.status, pending, priv, queue, tq])
 }

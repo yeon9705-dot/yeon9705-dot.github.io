@@ -14,6 +14,7 @@ import VisibilitySwitch from '../components/VisibilitySwitch.jsx'
 import { usePosts } from '../lib/store.js'
 import { useAdmin } from '../lib/admin.js'
 import { enqueue } from '../lib/saveQueue.js'
+import { trashPost } from '../lib/trashQueue.js'
 import { listPosts, sortPosts, formatDate } from '../lib/posts.js'
 import { SITE } from '../config.js'
 
@@ -109,8 +110,8 @@ export default function JournalPost() {
 
   const isPrivate = post.isPublic === false
   function doDelete() {
-    enqueue('delete', { id: post.id, title: post.title }, { wasPrivate: isPrivate })
-    toast('휴지통으로 옮기고 있어요')
+    trashPost(post) // 화면은 바로 바뀌고 커밋은 뒤에서
+    toast('휴지통으로 옮겼어요')
     nav('/journal')
   }
   // 글 상세의 공개/비공개 전환: 내용은 그대로, 공개 범위만 바꿔 저장해요.
