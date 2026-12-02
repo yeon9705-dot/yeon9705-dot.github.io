@@ -255,7 +255,7 @@ export default function EditorPage({ post }) {
     enqueue('delete', { id: post.id, title: post.title }, { wasPrivate: post.isPublic === false })
     clearDraft(draftKey)
     leaving.current = true
-    toast('삭제를 시작했어요')
+    toast('휴지통으로 옮기고 있어요')
     nav('/journal')
   }
   const saveLabel = !isPublic ? '비공개 저장' : (!savedOnce.current || wasPrivate.current) ? '공개 게시' : '수정 발행'
@@ -357,8 +357,8 @@ export default function EditorPage({ post }) {
         </Modal>
       )}
       {askDelete && (
-        <Confirm title="글 삭제" danger okLabel="삭제" onOk={remove} onClose={() => setAskDelete(false)}
-          message={`「${post.title}」을(를) 지울까요? 다른 글에서 쓰지 않는 사진도 함께 지워져요.`} />
+        <Confirm title="휴지통으로 이동" danger okLabel="휴지통으로" onOk={remove} onClose={() => setAskDelete(false)}
+          message={`「${post.title}」을(를) 휴지통으로 옮길까요? 휴지통에서 30일 동안 보관된 뒤 자동으로 영구 삭제돼요.${post.isPublic === false ? '' : ' 방문자 화면에서는 1~2분 뒤 사라져요.'}`} />
       )}
     </div>
   )

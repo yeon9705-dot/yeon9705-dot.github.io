@@ -68,9 +68,16 @@ export function usePosts() {
     const none = new Set()
     if (admin.status !== 'admin') return { status: st.status, posts: remote, pendingIds: none, savingIds: none, privateError: '' }
     const map = new Map(remote.map((p) => [String(p.id), p]))
-    for (const p of priv.posts || []) map.set(String(p.id), { ...p, isPublic: false })
+    for (const p of priv.posts || []) {
+      // 휴지통 글은 목록·홈·이전/다음 글 어디에도 보이지 않게 (배포 지연 중인 공개본도 가려요)
+      if (p.isDeleted) map.delete(String(p.id))
+      else map.set(String(p.id), { ...p, isPublic: false })
+    }
     const ids = new Set()
+    const livePrivate = new Set((priv.posts || []).filter((p) => !p.isDeleted).map((p) => String(p.id)))
     for (const [id, r] of Object.entries(pending)) {
+      // 공개본 내림 기록은 휴지통에서 복원한 비공개 글을 가리지 않게
+      if (r.op === 'remove' && livePrivate.has(id)) continue
       ids.add(id)
       if (r.op === 'remove') map.delete(id)
       else if (r.post) map.set(id, r.post)

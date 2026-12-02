@@ -7,6 +7,8 @@ import { listPosts, sortPosts, plainText } from '../lib/posts.js'
 import { useAdmin } from '../lib/admin.js'
 import { CATEGORIES } from '../config.js'
 import { Icon } from '../components/ui.jsx'
+import TrashModal from '../components/TrashModal.jsx'
+import { useTrashPosts } from '../lib/privateNotes.js'
 
 const PER = 10
 const plain = (html) => plainText(html).toLowerCase()
@@ -41,6 +43,8 @@ export default function JournalList() {
   useEffect(() => setInput(q), [q])
 
   const admin = useAdmin().status === 'admin'
+  const trash = useTrashPosts()
+  const [trashOpen, setTrashOpen] = useState(false)
   const all = sortPosts(listPosts(st.posts, admin))
   const cats = [...CATEGORIES, ...new Set(all.map((p) => p.category).filter((c) => c && !CATEGORIES.includes(c)))]
   const filtered = all.filter((p) => (!cat || p.category === cat) && matches(p, q))
@@ -60,6 +64,12 @@ export default function JournalList() {
 
   return (
     <Page title="연구 일지">
+      {admin && (
+        <div className="trash-bar">
+          <button className="btn" onClick={() => setTrashOpen(true)} aria-label={`휴지통 열기 (${trash.length}개)`}>🗑 휴지통 {trash.length}</button>
+        </div>
+      )}
+      {trashOpen && <TrashModal onClose={() => setTrashOpen(false)} />}
       <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); update({ q: input.trim(), page: '1' }) }}>
         <Icon name="search" />
         <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="제목, 본문, 태그 검색 (공백 = 모두 포함)" aria-label="연구 일지 검색" />

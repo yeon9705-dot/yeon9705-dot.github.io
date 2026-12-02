@@ -2,7 +2,7 @@
 // - IndexedDB(`save-queue`)에 보관해요. 탭을 닫거나 새로고침해도 남아서, 다음에 「이어서 저장」할 수 있어요.
 // - 한 번에 하나씩: 다른 탭과는 Web Locks(`save-queue-run`)로 순서를 지켜요.
 // - 같은 글을 다시 저장하면 대기 중인 것은 교체, 진행 중이면 끝난 뒤 이어서 → 마지막 저장본이 최종본.
-// - 삭제도 같은 줄에 서서, 진행 중인 저장이 끝난 뒤 실행돼요.
+// - 삭제(휴지통 이동)도 같은 줄에 서서, 진행 중인 저장이 끝난 뒤 실행돼요.
 // - 실패하면 그 탭의 대기열은 멈추고, 상태 칩에서 「다시 시도 / 버리기」를 골라요.
 import { useSyncExternalStore } from 'react'
 import { get, set } from 'idb-keyval'
@@ -78,7 +78,7 @@ export function enqueue(kind, post, { wasPrivate = false, isNew = false } = {}) 
 
 async function run(item) {
   const v = await import('./visibility.js')
-  if (item.kind === 'delete') return v.deletePost(item.postId, { wasPrivate: item.wasPrivate })
+  if (item.kind === 'delete') return v.moveToTrash(item.postId)
   if (item.target === 'private') return v.savePrivate(item.post)
   return v.savePublic(item.post, { wasPrivate: item.wasPrivate, isNew: item.isNew })
 }

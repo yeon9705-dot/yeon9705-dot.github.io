@@ -622,3 +622,21 @@ body.img-dragging, body.img-dragging * { cursor: grabbing !important; }
   .filter-row { flex-direction: column; gap: 6px; }
   .filter-label { width: auto; padding: 0; }
 }
+
+/* 휴지통 (관리자) */
+.trash-bar { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.trash-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--bg); color: var(--g700); font-size: 13px; }
+.trash-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.trash-item { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.trash-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.trash-meta { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 12px; color: var(--g600); }
+.trash-actions { display: flex; gap: 6px; flex: none; }
+.trash-left { font-size: 12px; font-weight: 700; padding: 0 8px; border-radius: 6px; background: var(--bg); color: var(--g700); white-space: nowrap; }
+.trash-left.warn { color: #b26b00; background: #fff4d6; }
+.trash-left.danger { color: #d22030; background: #ffe0e3; }
+[data-theme='dark'] .trash-left.warn { color: #ffcf66; background: #3a2e12; }
+[data-theme='dark'] .trash-left.danger { color: #ff8a95; background: #3d1a1e; }
+@media (max-width: 720px) {
+  .trash-item { flex-direction: column; align-items: stretch; }
+  .trash-actions { justify-content: flex-end; }
+}

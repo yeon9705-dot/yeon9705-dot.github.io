@@ -7,6 +7,7 @@ import { useAdmin } from '../lib/admin.js'
 import { ensurePrivateLoaded } from '../lib/privateNotes.js'
 import { useSaveQueue, kick, refresh, retry, discard, adopt, busyHere, TAB } from '../lib/saveQueue.js'
 import Modal from './Modal.jsx'
+import { runExpiryCheck } from './TrashModal.jsx'
 
 const titleOf = (it) => it.post?.title || it.postId
 
@@ -18,7 +19,7 @@ export default function SaveStatus() {
 
   useEffect(() => {
     if (!admin) return
-    ensurePrivateLoaded()
+    ensurePrivateLoaded().then((posts) => { if (posts) runExpiryCheck() }) // 휴지통 30일 자동 삭제 확인
     refresh().then(() => kick())
   }, [admin])
 

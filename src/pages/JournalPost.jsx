@@ -110,7 +110,7 @@ export default function JournalPost() {
   const isPrivate = post.isPublic === false
   function doDelete() {
     enqueue('delete', { id: post.id, title: post.title }, { wasPrivate: isPrivate })
-    toast('삭제를 시작했어요. 방문자 화면에서는 1~2분 뒤 사라져요')
+    toast('휴지통으로 옮기고 있어요')
     nav('/journal')
   }
   // 글 상세의 공개/비공개 전환: 내용은 그대로, 공개 범위만 바꿔 저장해요.
@@ -163,8 +163,8 @@ export default function JournalPost() {
       <BackToTop />
       {lb >= 0 && images.length > 0 && <Lightbox images={images} index={lb} onIndex={setLb} onClose={() => setLb(-1)} />}
       {askDelete && (
-        <Confirm title="글 삭제" danger okLabel="삭제" onOk={doDelete} onClose={() => setAskDelete(false)}
-          message={`「${post.title}」을(를) 지울까요? 다른 글에서 쓰지 않는 사진도 함께 지워져요.`} />
+        <Confirm title="휴지통으로 이동" danger okLabel="휴지통으로" onOk={doDelete} onClose={() => setAskDelete(false)}
+          message={`「${post.title}」을(를) 휴지통으로 옮길까요? 휴지통에서 30일 동안 보관된 뒤 자동으로 영구 삭제돼요.${post.isPublic === false ? '' : ' 방문자 화면에서는 1~2분 뒤 사라져요.'}`} />
       )}
       {askPublic && (
         <Confirm title="공개로 바꾸기" okLabel="공개" onOk={() => { setAskPublic(false); setVisibility(true) }} onClose={() => setAskPublic(false)}
