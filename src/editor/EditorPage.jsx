@@ -64,6 +64,7 @@ export default function EditorPage({ post }) {
   const activeMath = useActiveMath()
   const saveRef = useRef(() => {})
   const linkRef = useRef(() => {})
+  const [painterMsg, setPainterMsg] = useState(null)
 
   const editor = useEditor({
     extensions: useMemo(() => buildExtensions({ onSave: () => saveRef.current(), onLink: () => linkRef.current() }), []),
@@ -106,6 +107,19 @@ export default function EditorPage({ post }) {
 
   const ok = ready && editor && !editor.isDestroyed
   const snapshot = useCallback(() => JSON.stringify({ title, category, tags, isPublic, html: ok ? editor.getHTML() : '' }), [title, category, tags, isPublic, editor, ok])
+
+  // 서식 복사 안내: 툴바 아래 가운데에 1.8초
+  useEffect(() => {
+    if (!ok) return
+    let timer
+    const on = (m) => {
+      clearTimeout(timer)
+      setPainterMsg({ ...m, id: Date.now() })
+      timer = setTimeout(() => setPainterMsg(null), 1800)
+    }
+    editor.on('formatPainter', on)
+    return () => { editor.off('formatPainter', on); clearTimeout(timer) }
+  }, [ok, editor])
 
   // 처음 상태 = 기준선
   useEffect(() => {
@@ -296,6 +310,7 @@ export default function EditorPage({ post }) {
       </div>
       <div className="toolbar-wrap">
         {activeMath ? <MathRibbon /> : <Toolbar editor={ok ? editor : null} onLink={() => linkRef.current()} onImage={insertImages} />}
+        {painterMsg && <div key={painterMsg.id} className={`painter-hint${painterMsg.kind === 'none' ? ' warn' : ''}`} role="status" aria-live="polite">{painterMsg.text}</div>}
       </div>
       <div className="paper-outer" ref={outer}>
         <div className="paper" ref={paper}>

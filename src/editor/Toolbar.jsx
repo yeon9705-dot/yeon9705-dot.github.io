@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react'
 import { FONT_SIZES, LINE_HEIGHTS, DIVIDERS, insertDividerAndParagraph, rgb } from './extensions.js'
 import { insertMath } from './math/mathNodes.js'
+import { BLOCK_TYPES } from './blockTypes.js'
 
 const COLORS = ['#191f28', '#4e5968', '#8b95a1', '#f04452', '#ff8a00', '#ffc342', '#00b386', '#3182f6', '#8b5cf6', '#ffffff']
 const BG_COLORS = ['#fff4d6', '#ffe0e3', '#dff5ea', '#e8f3ff', '#efe7ff', '#f2f4f6', '#ffd43b', '#b2f2bb']
@@ -32,15 +33,15 @@ function Palette({ label, colors, onPick, onReset, icon }) {
   )
 }
 
-const ptOf = (fs) => (fs ? parseFloat(fs) : 12)
 
 export default function Toolbar({ editor, onLink, onImage }) {
   const fileRef = useRef(null)
   if (!editor) return null
   const ed = editor
   const ts = ed.getAttributes('textStyle')
-  const cur = ptOf(ts.fontSize)
-  const block = ed.isActive('heading', { level: 2 }) ? 'h2' : ed.isActive('heading', { level: 3 }) ? 'h3' : ed.isActive('heading', { level: 4 }) ? 'h4' : 'p'
+  const block = (BLOCK_TYPES.find((b) => b.level && ed.isActive('heading', { level: b.level })) || BLOCK_TYPES[0]).value
+  // 크기를 따로 지정하지 않은 줄은 문단 유형의 실제 보이는 크기를 보여 줘요 (소제목 1~3 = 19/15/13pt)
+  const cur = ts.fontSize ? parseFloat(ts.fontSize) : BLOCK_TYPES.find((b) => b.value === block).pt
   const lh = ed.getAttributes('paragraph').lineHeight || ed.getAttributes('heading').lineHeight || '1.5'
   const size = (pt) => ed.chain().focus().setFontSize(`${pt}pt`).run()
   const step = (d) => {
@@ -60,13 +61,10 @@ export default function Toolbar({ editor, onLink, onImage }) {
           const c = ed.chain().focus()
           ;(v === 'p' ? c.setParagraph() : c.setHeading({ level: Number(v[1]) })).run()
         }}>
-        <option value="p">본문</option>
-        <option value="h2">소제목 1</option>
-        <option value="h3">소제목 2</option>
-        <option value="h4">소제목 3</option>
+        {BLOCK_TYPES.map((b) => <option key={b.value} value={b.value}>{b.label}</option>)}
       </select>
-      <select className="tb-select narrow" value={FONT_SIZES.includes(cur) ? cur : ''} aria-label="글자 크기" onChange={(e) => size(Number(e.target.value))}>
-        {!FONT_SIZES.includes(cur) && <option value="">{cur}</option>}
+      <select className="tb-select narrow" value={FONT_SIZES.includes(cur) ? cur : ''} aria-label="글자 크기" onChange={(e) => e.target.value && size(Number(e.target.value))}>
+        {!FONT_SIZES.includes(cur) && <option value="">{cur}pt</option>}
         {FONT_SIZES.map((s) => <option key={s} value={s}>{s}pt</option>)}
       </select>
       <span className="tb-seg">

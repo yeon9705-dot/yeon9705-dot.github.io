@@ -286,9 +286,9 @@ button { font: inherit; color: inherit; }
 .post-head { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 24px; }
 .post-title { font-size: 28px; line-height: 1.35; margin: 6px 0 10px; }
 .post-body { font-size: 16px; line-height: 1.8; }
-.post-body h2 { font-size: 22px; margin: 2em 0 0.6em; }
-.post-body h3 { font-size: 18px; margin: 1.6em 0 0.5em; }
-.post-body h4 { font-size: 16px; margin: 1.4em 0 0.4em; }
+.post-body h2 { font-size: 19pt; margin: 2em 0 0.6em; }
+.post-body h3 { font-size: 15pt; margin: 1.6em 0 0.5em; }
+.post-body h4 { font-size: 13pt; margin: 1.4em 0 0.4em; }
 .post-body p { margin: 0.6em 0; }
 .post-body img { max-width: 100%; height: auto; border-radius: 8px; vertical-align: bottom; }
 .post-body table { border-collapse: collapse; width: 100%; margin: 1em 0; display: block; overflow-x: auto; }
@@ -421,6 +421,13 @@ code { font-family: ui-monospace, Consolas, monospace; font-size: 0.92em; backgr
 }
 .meta-row input { flex: 1; min-width: 0; }
 .toolbar-wrap { position: sticky; top: var(--header-h); z-index: 20; }
+.painter-hint {
+  position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); max-width: calc(100% - 16px);
+  background: rgba(25, 31, 40, 0.88); color: #fff; font-size: 13px; line-height: 1.5; padding: 5px 12px; border-radius: 999px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; animation: painter-in 0.15s ease-out;
+}
+.painter-hint.warn { background: #f04452; }
+@keyframes painter-in { from { opacity: 0; } to { opacity: 1; } }
 .toolbar {
   display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px; background: var(--card);
   border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
