@@ -38,7 +38,7 @@ async function verify(token) {
 }
 
 function explain(e) {
-  if (e instanceof GhError) {
+  if (e instanceof GhError && !e.network && !e.timeout) {
     if (e.status === 401) return '토큰이 올바르지 않거나 만료됐어요.'
     if (e.status === 403) return e.message.includes('권한') ? e.message : '토큰 권한이 부족해요. Contents 읽기·쓰기를 확인해 주세요.'
     if (e.status === 404) return '토큰으로 홈페이지 저장소를 찾을 수 없어요. 저장소 선택을 확인해 주세요.'

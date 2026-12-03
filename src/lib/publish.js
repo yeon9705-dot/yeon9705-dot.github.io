@@ -1,13 +1,15 @@
 // 홈페이지 저장소에 발행 (Git Data API).
 // ref → commit → 최신 파일 읽기 → 변경분만 병합 → 새 사진 blob(최대 4개 동시) → tree → commit → ref 업데이트(force: false)
-// 를 커밋 1개로 해요. 409/422면 최신 상태를 다시 읽고 간격을 늘려 가며 최대 3회 재시도해요.
-import { gh, GhError, OWNER, PUBLIC_REPO, BRANCH, sleep, limitAll } from './github.js'
+// 를 커밋 1개로 해요. 재시도는 공통 함수로 최대 2회(409/422면 최신 상태를 다시 읽어 처음부터).
+import { gh, GhError, OWNER, PUBLIC_REPO, BRANCH, limitAll } from './github.js'
+import { withRetry } from './retry.js'
 import { getToken } from './admin.js'
 import { extractImages, imagePaths } from './image.js'
 
 const R = `/repos/${OWNER}/${PUBLIC_REPO}`
 export const POSTS_PATH = 'public/data/posts.json'
-const MAX_RETRY = 3
+// 예전 ref에 속지 않기: 내가 옮긴 ref를 60초 기억하고, 그사이 읽은 ref가 「옮기기 전」이면 기억한 커밋을 써요.
+let refMemo = null // { prev, head, at }
 
 function needToken() {
   const t = getToken()
@@ -16,54 +18,50 @@ function needToken() {
 }
 
 // build(ctx) → { files: [{ path, text } | { path, base64 } | { path, remove: true }], result }
-export async function commitWith(build, message) {
+// guard()는 ref 업데이트 바로 전에 불러요. 취소된 저장이면 throw해서 커밋이 생기지 않아요.
+export async function commitWith(build, message, { guard } = {}) {
   const token = needToken()
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const ref = await gh(`${R}/git/ref/heads/${BRANCH}`, { token })
-      const head = ref.object.sha
-      const commit = await gh(`${R}/git/commits/${head}`, { token })
-      let treeSet = null
-      const ctx = {
-        head,
-        async readText(path) {
-          try {
-            return await gh(`${R}/contents/${path}?ref=${head}`, { token, raw: true })
-          } catch (e) {
-            if (e instanceof GhError && e.status === 404) return null
-            throw e
-          }
-        },
-        async exists(path) {
-          if (!treeSet) {
-            const t = await gh(`${R}/git/trees/${commit.tree.sha}?recursive=1`, { token })
-            treeSet = new Set(t.tree.filter((x) => x.type === 'blob').map((x) => x.path))
-          }
-          return treeSet.has(path)
-        },
-      }
-      const { files, result } = await build(ctx)
-      if (!files.length) return { commitSha: null, result, attempts: attempt + 1 } // 바뀐 것이 없으면 커밋하지 않아요
-      const bin = files.filter((f) => f.base64)
-      const shas = await limitAll(bin, 4, (f) => gh(`${R}/git/blobs`, { token, method: 'POST', body: { content: f.base64, encoding: 'base64' } }).then((b) => b.sha))
-      const blobSha = new Map(bin.map((f, i) => [f.path, shas[i]]))
-      const tree = files.map((f) =>
-        f.remove ? { path: f.path, mode: '100644', type: 'blob', sha: null }
-          : f.base64 ? { path: f.path, mode: '100644', type: 'blob', sha: blobSha.get(f.path) }
-            : { path: f.path, mode: '100644', type: 'blob', content: f.text },
-      )
-      const newTree = await gh(`${R}/git/trees`, { token, method: 'POST', body: { base_tree: commit.tree.sha, tree } })
-      const newCommit = await gh(`${R}/git/commits`, { token, method: 'POST', body: { message, tree: newTree.sha, parents: [head] } })
-      await gh(`${R}/git/refs/heads/${BRANCH}`, { token, method: 'PATCH', body: { sha: newCommit.sha, force: false } })
-      return { commitSha: newCommit.sha, result, attempts: attempt + 1 }
-    } catch (e) {
-      if (e instanceof GhError && (e.status === 409 || e.status === 422) && attempt < MAX_RETRY) {
-        await sleep(400 * 2 ** attempt) // 0.4 → 0.8 → 1.6초
-        continue
-      }
-      throw e
+  return withRetry(async (attempt) => {
+    const ref = await gh(`${R}/git/ref/heads/${BRANCH}`, { token })
+    let head = ref.object.sha
+    if (refMemo && Date.now() - refMemo.at < 60000 && head === refMemo.prev) head = refMemo.head
+    const commit = await gh(`${R}/git/commits/${head}`, { token })
+    let treeSet = null
+    const ctx = {
+      head,
+      async readText(path) {
+        try {
+          return await gh(`${R}/contents/${path}?ref=${head}`, { token, raw: true })
+        } catch (e) {
+          if (e instanceof GhError && e.status === 404) return null
+          throw e
+        }
+      },
+      async exists(path) {
+        if (!treeSet) {
+          const t = await gh(`${R}/git/trees/${commit.tree.sha}?recursive=1`, { token })
+          treeSet = new Set(t.tree.filter((x) => x.type === 'blob').map((x) => x.path))
+        }
+        return treeSet.has(path)
+      },
     }
-  }
+    const { files, result } = await build(ctx)
+    if (!files.length) return { commitSha: null, result, attempts: attempt + 1 } // 바뀐 것이 없으면 커밋하지 않아요
+    const bin = files.filter((f) => f.base64)
+    const shas = await limitAll(bin, 4, (f) => gh(`${R}/git/blobs`, { token, method: 'POST', body: { content: f.base64, encoding: 'base64' } }).then((b) => b.sha))
+    const blobSha = new Map(bin.map((f, i) => [f.path, shas[i]]))
+    const tree = files.map((f) =>
+      f.remove ? { path: f.path, mode: '100644', type: 'blob', sha: null }
+        : f.base64 ? { path: f.path, mode: '100644', type: 'blob', sha: blobSha.get(f.path) }
+          : { path: f.path, mode: '100644', type: 'blob', content: f.text },
+    )
+    const newTree = await gh(`${R}/git/trees`, { token, method: 'POST', body: { base_tree: commit.tree.sha, tree } })
+    const newCommit = await gh(`${R}/git/commits`, { token, method: 'POST', body: { message, tree: newTree.sha, parents: [head] } })
+    guard?.()
+    await gh(`${R}/git/refs/heads/${BRANCH}`, { token, method: 'PATCH', body: { sha: newCommit.sha, force: false } })
+    refMemo = { prev: head, head: newCommit.sha, at: Date.now() }
+    return { commitSha: newCommit.sha, result, attempts: attempt + 1 }
+  }, { onRetry: (e) => { if (e instanceof GhError && (e.status === 409 || e.status === 422)) refMemo = null } })
 }
 
 function guardPublic(post) {
@@ -72,7 +70,7 @@ function guardPublic(post) {
 }
 
 // ops: { upsert: [post], remove: [id] } → 최신 posts.json에 이 변경분만 병합해서 커밋 1개로 발행
-export async function publishPosts({ upsert = [], remove = [] }, message) {
+export async function publishPosts({ upsert = [], remove = [] }, message, opts) {
   upsert.forEach(guardPublic)
   // 사진 분리는 한 번만 (재시도해도 같은 결과)
   const prepared = []
@@ -112,7 +110,7 @@ export async function publishPosts({ upsert = [], remove = [] }, message) {
       if (await ctx.exists(path)) files.push({ path, remove: true })
     }
     return { files, result: { posts: merged, published: prepared, removedImages: [...dropped] } }
-  }, message || `글 발행: ${[...ids].join(', ')}`)
+  }, message || `글 발행: ${[...ids].join(', ')}`, opts)
 }
 
 export const removePosts = (ids, message) => publishPosts({ remove: ids }, message || `글 삭제: ${ids.join(', ')}`)

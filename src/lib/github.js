@@ -8,10 +8,17 @@ export const BRANCH = 'main'
 const API = 'https://api.github.com'
 
 export class GhError extends Error {
-  constructor(status, message) {
+  constructor(status, message, extra = {}) {
     super(message || `GitHub 오류 (${status})`)
     this.status = status
+    Object.assign(this, extra) // timeout: true | network: true
   }
+}
+
+// 제한 시간: 읽기 45초, 쓰기 30초 + 본문 크기에 비례(1MB당 20초). 시간 초과는 재시도하지 않아요.
+export const READ_TIMEOUT = 45000
+export function writeTimeout(bytes) {
+  return 30000 + Math.round(((bytes || 0) / 1048576) * 20000)
 }
 
 // raw: true 면 파일 원문(문자열)을, 아니면 JSON을 돌려줘요. 204면 null.
@@ -22,14 +29,23 @@ export async function gh(path, { token, method = 'GET', body, raw = false } = {}
   }
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
-  const res = await fetch(`${API}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store' })
-  if (!res.ok) {
-    let msg = ''
-    try { msg = (await res.json()).message || '' } catch (e) { /* 본문 없음 */ }
-    throw new GhError(res.status, msg)
+  const text = body === undefined ? undefined : JSON.stringify(body)
+  const ms = method === 'GET' ? READ_TIMEOUT : writeTimeout(text?.length)
+  let res
+  try {
+    res = await fetch(`${API}${path}`, { method, headers, body: text, cache: 'no-store', signal: AbortSignal.timeout(ms) })
+    if (!res.ok) {
+      let msg = ''
+      try { msg = (await res.json()).message || '' } catch (e) { /* 본문 없음 */ }
+      throw new GhError(res.status, msg)
+    }
+    if (res.status === 204) return null
+    return await (raw ? res.text() : res.json())
+  } catch (e) {
+    if (e instanceof GhError) throw e
+    if (e?.name === 'TimeoutError' || e?.name === 'AbortError') throw new GhError(0, `GitHub 응답이 ${Math.round(ms / 1000)}초 동안 없어서 멈췄어요`, { timeout: true })
+    throw new GhError(0, '네트워크 오류로 GitHub에 연결하지 못했어요', { network: true })
   }
-  if (res.status === 204) return null
-  return raw ? res.text() : res.json()
 }
 
 // UTF-8 문자열 ↔ base64

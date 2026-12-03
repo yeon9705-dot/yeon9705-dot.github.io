@@ -8,6 +8,9 @@ import { isAdmin, onLogout } from './admin.js'
 import { markPending } from './store.js'
 import { usePrivatePosts } from './privateNotes.js'
 import { toast } from '../components/ui.jsx'
+import { holdSaves } from './saveQueue.js'
+import { addTomb, commitTomb, dropTomb, isTomb, useTombVersion } from './tombstones.js'
+import { clearDraft } from './drafts.js'
 
 export const LOCK = 'save-queue-run'
 const WAIT_MS = 3 * 60 * 1000
@@ -19,10 +22,11 @@ let running = false
 let phase = 'idle' // idle | saving | saved
 let seq = 0
 let savedTimer = null
+let failed = [] // 실패한 작업 { op, error } → 「저장 실패」 카드에서 다시 시도/버리기
 const subs = new Set()
-let snap = { overlay, phase, count: 0 }
+let snap = { overlay, phase, count: 0, failed }
 function emit() {
-  snap = { overlay, phase, count: pending.size }
+  snap = { overlay, phase, count: pending.size, failed }
   subs.forEach((f) => f())
 }
 export function useTrashQueue() {
@@ -32,14 +36,15 @@ export function useTrashQueue() {
 export function useTrashPosts() {
   const priv = usePrivatePosts()
   const q = useTrashQueue()
+  const tv = useTombVersion()
   return useMemo(() => {
     const map = new Map((priv.posts || []).filter((p) => p.isDeleted).map((p) => [String(p.id), p]))
     for (const [id, o] of q.overlay) {
       if (o.state === 'trash') map.set(id, { ...(map.get(id) || o.post), isDeleted: true, deletedAt: map.get(id)?.deletedAt || o.at, wasPublic: map.get(id)?.wasPublic ?? o.post?.isPublic !== false })
       else map.delete(id)
     }
-    return [...map.values()]
-  }, [priv, q])
+    return [...map.values()].filter((p) => !isTomb(p.id)) // 영구 삭제한 글은 예전 파일에 남아 있어도 숨겨요
+  }, [priv, q, tv])
 }
 export const trashBusy = () => running || pending.size > 0
 
@@ -48,6 +53,15 @@ const STATE = { trash: 'trash', restore: 'live', purge: 'gone' }
 function push(kind, post) {
   const id = String(post.id)
   const op = { kind, id, post, seq: ++seq }
+  const prev = pending.get(id)
+  // 아직 커밋 안 된 이동 → 영구 삭제: 휴지통을 거치지 않은 글도 지워요
+  if (kind === 'purge' && (prev?.kind === 'trash' || prev?.viaTrash)) op.viaTrash = true
+  // 이동·영구 삭제면 그 글의 저장을 바로 멈추고, 멈춘 저장의 마지막 내용을 받아 둬요
+  if (kind !== 'restore') op.held = holdSaves(id).catch(() => null)
+  else if (prev?.held) op.held = prev.held
+  if (kind === 'purge') { addTomb(id); clearDraft(`post:${id}`).catch(() => {}) }
+  else if (isTomb(id)) dropTomb(id)
+  failed = failed.filter((f) => f.op.id !== id)
   overlay = new Map(overlay).set(id, { state: STATE[kind], post, seq: op.seq, at: new Date().toISOString() })
   pending.set(id, op) // 같은 글은 마지막 작업만
   clearTimeout(savedTimer)
@@ -71,17 +85,27 @@ async function runBatch() {
   const batch = [...pending.values()]
   pending = new Map()
   emit()
-  const v = await import('./visibility.js')
   try {
-    const res = await v.applyTrashOps(batch)
+    // 멈춘 저장이 더 새 내용이면 그것으로 사본을 만들어요 (아무 데도 없는 새 글 대비)
+    for (const op of batch) {
+      const held = op.held ? await op.held : null
+      if (held) { op.post = { ...op.post, ...held }; op.fresh = true }
+    }
+    const v = await import('./visibility.js')
+    const res = await v.applyTrashOps(batch.map(({ held, ...op }) => op))
     res.unpublished.forEach((id) => markPending('remove', null, id))
+    batch.forEach((op) => { if (op.kind === 'purge' && pending.get(op.id)?.kind !== 'restore') commitTomb(op.id) })
     settle(batch)
     return true
   } catch (e) {
+    batch.forEach((op) => { if (op.kind === 'purge' && !pending.has(op.id)) dropTomb(op.id) })
     settle(batch)
     if (!isAdmin()) return false // 로그아웃으로 멈춘 작업은 안내하지 않아요
+    // 자동으로 다시 저장하지 않아요: 지우려던 글이 저절로 공개되지 않게, 카드에서 고르게 해요
+    const msg = e?.message || String(e)
+    failed = [...failed.filter((f) => !batch.some((op) => op.id === f.op.id)), ...batch.filter((op) => !pending.has(op.id)).map(({ held, ...op }) => ({ op, error: msg }))]
     const names = batch.map((op) => op.post?.title || op.id).join(', ')
-    toast(`저장에 실패했습니다. 다시 시도해 주세요. (${names}: ${e?.message || e})`)
+    toast(`저장에 실패했습니다. 다시 시도해 주세요. (${names}: ${msg})`)
     return false
   } finally {
     emit()
@@ -117,10 +141,23 @@ async function kick() {
   }
 }
 
+// 「저장 실패」 카드
+export function retryFailed() {
+  const list = failed
+  failed = []
+  list.forEach(({ op }) => push(op.kind, op.post))
+  emit()
+}
+export function discardFailed() {
+  failed = []
+  emit()
+}
+
 // 로그아웃하면 남은 작업과 덧씌움을 비워요
 onLogout(() => {
   pending = new Map()
   overlay = new Map()
+  failed = []
   phase = 'idle'
   emit()
 })

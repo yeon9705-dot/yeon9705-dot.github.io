@@ -646,5 +646,6 @@ body.img-dragging, body.img-dragging * { cursor: grabbing !important; }
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
 }
 .trash-pill.done { background: #00a76f; color: #fff; }
-.trash-pill.stacked { bottom: 76px; }
+.save-stack { position: fixed; left: 16px; bottom: 16px; z-index: 210; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: calc(100vw - 32px); }
+.save-stack > .save-chip, .save-stack > .trash-pill { position: static; }
 .trash-pill .spinner { border-color: currentColor; border-top-color: transparent; width: 12px; height: 12px; }

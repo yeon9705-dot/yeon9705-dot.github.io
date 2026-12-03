@@ -7,6 +7,10 @@ import { useAdmin } from './admin.js'
 import { usePrivatePosts } from './privateNotes.js'
 import { useSaveQueue } from './saveQueue.js'
 import { useTrashQueue } from './trashQueue.js'
+import { isTomb, useTombVersion } from './tombstones.js'
+
+// 공개본 내림 기록은 배포본에서 사라져도 30분은 유지 (발행 직후 지운 글이 뒤늦은 배포로 잠깐 다시 보이지 않게)
+const REMOVE_KEEP_MS = 30 * 60 * 1000
 
 const KEY = 'publish-pending'
 const subs = new Set()
@@ -45,7 +49,7 @@ function reconcile(remote) {
   const byId = new Map((remote || []).map((p) => [String(p.id), p]))
   for (const [id, r] of Object.entries(pend)) {
     const cur = byId.get(id)
-    const caught = r.op === 'remove' ? !cur : cur && (!r.updatedAt || String(cur.updatedAt || '') >= String(r.updatedAt))
+    const caught = r.op === 'remove' ? !cur && Date.now() - (r.at || 0) >= REMOVE_KEEP_MS : cur && (!r.updatedAt || String(cur.updatedAt || '') >= String(r.updatedAt))
     if (caught) {
       delete pend[id]
       changed = true
@@ -64,6 +68,7 @@ export function usePosts() {
   const priv = usePrivatePosts()
   const queue = useSaveQueue()
   const tq = useTrashQueue()
+  const tv = useTombVersion()
   return useMemo(() => {
     const remote = Array.isArray(st.data) ? st.data : []
     if (st.status === 'ok') queueMicrotask(() => reconcile(remote))
@@ -95,6 +100,8 @@ export function usePosts() {
       if (o.state === 'live') map.set(id, { ...o.post, isPublic: false, isDeleted: undefined, deletedAt: undefined })
       else map.delete(id)
     }
+    // 영구 삭제한 글: 예전 파일·배포 지연으로 남아 있어도 숨겨요
+    for (const id of [...map.keys()]) if (isTomb(id)) map.delete(id)
     return { status: st.status, posts: [...map.values()], pendingIds: ids, savingIds: saving, privateError: priv.error }
-  }, [st, admin.status, pending, priv, queue, tq])
+  }, [st, admin.status, pending, priv, queue, tq, tv])
 }

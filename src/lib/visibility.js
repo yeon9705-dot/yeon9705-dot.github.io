@@ -5,7 +5,8 @@
 //   사진을 못 읽으면 Git 기록(삭제 커밋의 부모)에서 찾고, 그래도 없으면 공개본을 내리지 않고 멈춰요.
 // - 삭제 = 휴지통으로 이동: 비공개 저장소에 isDeleted로 먼저 저장한 뒤 공개본을 내려요. (공개 저장소에는 휴지통 정보를 남기지 않아요)
 import { publishPosts, readPublicFileB64, readDeletedPublicFileB64 } from './publish.js'
-import { savePrivatePost, removePrivatePost, cachedPrivatePosts, writeWith } from './privateNotes.js'
+import { savePrivatePost, removePrivatePost, cachedPrivatePosts, writeWith, readPrivateFresh } from './privateNotes.js'
+import { sleep } from './github.js'
 import { isExpired } from './trash.js'
 import { GhError } from './github.js'
 import { IMAGE_URL, IMAGE_DIR } from './image.js'
@@ -37,29 +38,32 @@ export async function inlinePublicImages(html) {
 
 const hasPrivateCopy = (id) => (cachedPrivatePosts() || []).some((p) => String(p.id) === String(id))
 
-export async function savePublic(post, { wasPrivate = false, isNew = false } = {}) {
+// guard: 휴지통으로 옮겨 취소된 저장이면 PUT·ref 업데이트 직전에 throw (saveQueue가 넘겨줘요)
+export async function savePublic(post, { wasPrivate = false, isNew = false, guard } = {}) {
   const p = { ...post, isPublic: true }
-  const { result } = await publishPosts({ upsert: [p] }, `${isNew ? '글 발행' : '글 수정'}: ${p.title}`)
+  const { result } = await publishPosts({ upsert: [p] }, `${isNew ? '글 발행' : '글 수정'}: ${p.title}`, { guard })
   const published = result.published[0]
   if (wasPrivate || hasPrivateCopy(p.id)) {
     try {
-      await removePrivatePost(p.id)
+      await removePrivatePost(p.id, { guard })
     } catch (e) {
+      if (e?.cancelled) throw e
       throw new Error(`공개 게시는 됐지만 비공개 사본을 지우지 못했어요: ${e.message}`)
     }
   }
   return published
 }
 
-export async function savePrivate(post) {
+export async function savePrivate(post, { guard } = {}) {
   const html = await inlinePublicImages(post.html) // 실패하면 여기서 멈춤 → 공개본 그대로
   const p = { ...post, html, isPublic: false }
-  await savePrivatePost(p)
+  await savePrivatePost(p, { guard })
   // 발행 응답을 못 받은 글일 수도 있으니, 공개본이 있는지 최신 posts.json으로 확인해서 반드시 내려요.
   try {
-    const r = await publishPosts({ remove: [p.id] }, `비공개로 전환: ${p.id}`)
+    const r = await publishPosts({ remove: [p.id] }, `비공개로 전환: ${p.id}`, { guard })
     return { post: p, unpublished: !r.result.unchanged }
   } catch (e) {
+    if (e?.cancelled) throw e
     throw new StillPublicError(`비공개 저장은 됐지만 공개본을 내리지 못했어요. 아직 공개 상태예요: ${e.message}`)
   }
 }
@@ -97,25 +101,42 @@ async function readPublicPosts() {
   return list
 }
 
-// 휴지통 작업 묶음을 커밋 (비공개 저장소 1개 + 공개 글이 있으면 공개 저장소 1개)
-// ops: [{ kind: 'trash' | 'restore' | 'purge', id }]
-// 이동 순서: (공개 글이면 사진을 data URL로) → 비공개 저장소에 저장 성공 → 그다음 공개본 삭제.
-// 사진을 하나라도 못 읽으면 아무것도 쓰지 않고 멈춰요. 공개본 삭제가 실패하면 공개본이 그대로인 글의 휴지통 사본을 되돌려요.
+// 휴지통 작업 묶음을 커밋 (비공개 저장소 1개 + 공개본이 있으면 공개 저장소 1개)
+// ops: [{ kind, id, post, viaTrash }] — 글마다 「바라는 최종 상태」만 남은 것
+//  - trash: 비공개 저장소에 휴지통 사본(isDeleted). 사본은 비공개 파일 → 공개 posts.json → 저장하려던 내용(op.post) 순서로 찾아요
+//  - restore: 비공개 글로. 휴지통 사본이 아직 없으면(묶음 안에서 이동→복원) op.post를 비공개 글로 저장
+//  - purge: 휴지통에 있는 글만 지움. 묶음 안에서 이동→영구 삭제(viaTrash)면 휴지통을 거치지 않은 글도 지움
+//  공개본이 있으면 trash·restore·(viaTrash인) purge 모두 공개본을 내려요. 사진은 먼저 data URL로 옮겨요.
+// 지울 글이 어디에도 없으면 2초 뒤 한 번 더 읽어 확인한 뒤 성공으로 봐요 (커밋 직후 예전 파일 대비).
 export async function applyTrashOps(ops) {
   const deletedAt = new Date().toISOString()
   const byId = new Map(ops.map((o) => [String(o.id), o]))
-  const trashIds = ops.filter((o) => o.kind === 'trash').map((o) => String(o.id))
+  let pub = new Map((await readPublicPosts()).map((p) => [String(p.id), p]))
+  let priv = new Map((await readPrivateFresh()).map((p) => [String(p.id), p]))
+  const missing = ops.filter((o) => !pub.has(String(o.id)) && !priv.has(String(o.id)))
+  if (missing.length && missing.some((o) => o.kind === 'purge' || !o.post?.html)) {
+    await sleep(2000)
+    pub = new Map((await readPublicPosts()).map((p) => [String(p.id), p]))
+    priv = new Map((await readPrivateFresh()).map((p) => [String(p.id), p]))
+  }
+  // 공개본을 내릴 글과, 비공개 파일에 새로 넣을 사본
+  const unpublish = new Set()
   const copies = new Map()
-  if (trashIds.length) {
-    const pub = new Map((await readPublicPosts()).map((p) => [String(p.id), p]))
-    for (const id of trashIds) {
-      const p = pub.get(id)
-      if (!p) continue
-      try {
-        copies.set(id, { ...p, html: await inlinePublicImages(p.html), isPublic: false, isDeleted: true, deletedAt, wasPublic: true })
-      } catch (e) {
-        throw new Error(`「${p.title}」 ${e.message}`)
-      }
+  for (const o of ops) {
+    const id = String(o.id)
+    const p = pub.get(id)
+    if (p && (o.kind !== 'purge' || o.viaTrash)) unpublish.add(id)
+    // fresh: 멈춘 저장의 더 새 내용 → 저장소에 있는 글보다 그것을 써요
+    if (o.kind === 'purge' || (priv.has(id) && !o.fresh)) continue
+    const src = o.fresh ? o.post : p || o.post
+    if (!src?.html && src?.html !== '') continue
+    try {
+      const html = await inlinePublicImages(src.html)
+      const base = { ...src, html, isPublic: false }
+      delete base.isDeleted; delete base.deletedAt; delete base.wasPublic
+      copies.set(id, o.kind === 'trash' ? { ...base, isDeleted: true, deletedAt, wasPublic: !!p } : base)
+    } catch (e) {
+      throw new Error(`「${src.title || id}」 ${e.message}`)
     }
   }
   const n = { trash: 0, restore: 0, purge: 0 }
@@ -126,22 +147,23 @@ export async function applyTrashOps(ops) {
     for (const x of list) {
       const op = byId.get(String(x.id))
       if (!op) { next.push(x); continue }
-      if (op.kind === 'trash') next.push({ ...x, isPublic: false, isDeleted: true, deletedAt, wasPublic: copies.has(String(x.id)) || !!x.wasPublic })
+      if (op.kind !== 'purge' && copies.has(String(x.id))) { next.push(copies.get(String(x.id))); continue }
+      if (op.kind === 'trash') next.push({ ...x, isPublic: false, isDeleted: true, deletedAt, wasPublic: unpublish.has(String(x.id)) || !!x.wasPublic })
       else if (op.kind === 'restore') {
-        if (!x.isDeleted) { next.push(x); continue }
         const { isDeleted, deletedAt: d, wasPublic, ...rest } = x
         next.push({ ...rest, isPublic: false })
-      } else if (!x.isDeleted) next.push(x) // purge: 아직 휴지통에 있는 글만 지움
+      } else if (!x.isDeleted && !op.viaTrash) next.push(x) // 다른 곳에서 복원된 글은 지우지 않아요
     }
     for (const [id, c] of copies) if (!next.some((x) => sameId(x.id, id))) next.push(c)
     return next
   }, `휴지통: ${msg}`)
-  const pubIds = [...copies.keys()]
+  const pubIds = [...unpublish]
   if (!pubIds.length) return { unpublished: [] }
   try {
     const r = await publishPosts({ remove: pubIds }, `글 삭제(휴지통): ${pubIds.join(', ')}`)
     return { unpublished: r.result.unchanged ? [] : pubIds }
   } catch (e) {
+    // 응답을 못 받았을 수도 있으니 공개 저장소를 다시 읽어, 정말 남아 있는 글만 되돌려요
     let still = new Set(pubIds)
     try {
       const now = new Set((await readPublicPosts()).map((p) => String(p.id)))

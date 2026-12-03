@@ -8,7 +8,7 @@ import { ensurePrivateLoaded } from '../lib/privateNotes.js'
 import { useSaveQueue, kick, refresh, retry, discard, adopt, busyHere, TAB } from '../lib/saveQueue.js'
 import Modal from './Modal.jsx'
 import { runExpiryCheck } from './TrashModal.jsx'
-import { useTrashQueue, trashBusy } from '../lib/trashQueue.js'
+import { useTrashQueue, trashBusy, retryFailed, discardFailed } from '../lib/trashQueue.js'
 
 const titleOf = (it) => it.post?.title || it.postId
 
@@ -52,15 +52,25 @@ export default function SaveStatus() {
 
   // 휴지통 작업 알약: 「저장 중...」 → 「✓ 저장됨」(2초) → 사라짐
   const pill = tq.phase !== 'idle' && (
-    <div className={`trash-pill${tq.phase === 'saved' ? ' done' : ''}${failed || active.length || orphans.length ? ' stacked' : ''}`} role="status" aria-live="polite">
+    <div className={`trash-pill${tq.phase === 'saved' ? ' done' : ''}`} role="status" aria-live="polite">
       {tq.phase === 'saving' ? <><span className="spinner" aria-hidden="true" />저장 중...</> : '✓ 저장됨'}
     </div>
   )
-  if (!failed && !active.length && !orphans.length && !conflicts) return pill || null
+  // 휴지통 작업 실패 카드: 자동으로 다시 저장하지 않고 고르게 해요
+  const tfail = tq.failed.length > 0 && (
+    <div className="save-chip trash-fail" role="alert">
+      <span className="save-chip-text error-text">저장 실패: {tq.failed.map((f) => `「${f.op.post?.title || f.op.id}」`).join(', ')} {tq.failed[0].error}</span>
+      <button className="btn small" onClick={retryFailed} aria-label="휴지통 작업 다시 시도">다시 시도</button>
+      <button className="btn small" onClick={discardFailed} aria-label="휴지통 작업 버리기">버리기</button>
+    </div>
+  )
+  if (!failed && !active.length && !orphans.length && !conflicts) return (pill || tfail) ? <div className="save-stack">{pill}{tfail}</div> : null
   return (
     <>
+      <div className="save-stack">
       {pill}
-      <div className="save-chip" role="status" aria-live="polite">
+      {tfail}
+      {(failed || active.length > 0 || orphans.length > 0) && <div className="save-chip" role="status" aria-live="polite">
         {failed ? (
           <>
             <span className="save-chip-text error-text">저장하지 못했어요: 「{titleOf(failed)}」 {failed.error}</span>
@@ -77,6 +87,7 @@ export default function SaveStatus() {
             <button className="btn small" onClick={() => discard(orphans.map((it) => it.key))} aria-label="끝내지 못한 저장 버리기">버리기</button>
           </>
         )}
+      </div>}
       </div>
       {conflicts && (
         <Modal title="더 새로운 저장본이 있어요" onClose={() => setConflicts(null)} footer={

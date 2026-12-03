@@ -2,7 +2,8 @@
 // - 관리자일 때만 호출해요. 방문자 화면에서는 이 저장소로 요청 자체가 없어요.
 // - 커밋 직전에 저장소가 실제로 private인지 확인하고, public이거나 확인할 수 없으면 저장을 거부해요.
 import { useSyncExternalStore } from 'react'
-import { gh, GhError, OWNER, PRIVATE_REPO, utf8ToB64, b64ToUtf8, sleep } from './github.js'
+import { gh, GhError, OWNER, PRIVATE_REPO, utf8ToB64, b64ToUtf8 } from './github.js'
+import { withRetry } from './retry.js'
 import { getToken, isAdmin, onLogout } from './admin.js'
 
 const R = `/repos/${OWNER}/${PRIVATE_REPO}`
@@ -51,16 +52,26 @@ export async function checkPrivateRepo() {
   }
 }
 
+// 예전 파일에 속지 않기: GitHub는 커밋 직후 몇 초간 예전 파일을 돌려줄 수 있어요.
+// 내가 PUT한 결과(sha·내용)를 60초 기억하고, 그사이 읽은 sha가 「내가 바꾸기 전의 sha」면 기억한 내용을 써요.
+const MEMO_MS = 60000
+let memo = null // { prevSha, sha, posts, at }
+const fresh = () => memo && Date.now() - memo.at < MEMO_MS
+
 // 파일 읽기 → { posts, sha }. 1MB가 넘으면 raw로 읽어요.
 async function readFile(token) {
   try {
     const meta = await gh(`${R}/contents/${PRIVATE_PATH}`, { token })
+    if (fresh() && meta.sha === memo.prevSha) return { posts: memo.posts, sha: memo.sha }
     let text
     if (meta.content && meta.encoding === 'base64' && meta.size <= 1000000) text = b64ToUtf8(meta.content)
     else text = await gh(`${R}/contents/${PRIVATE_PATH}`, { token, raw: true })
     return { posts: JSON.parse(text || '[]'), sha: meta.sha }
   } catch (e) {
-    if (e instanceof GhError && e.status === 404) return { posts: [], sha: null }
+    if (e instanceof GhError && e.status === 404) {
+      if (fresh() && memo.prevSha == null) return { posts: memo.posts, sha: memo.sha } // 방금 처음 만든 파일
+      return { posts: [], sha: null }
+    }
     throw e
   }
 }
@@ -88,33 +99,35 @@ export function ensurePrivateLoaded() {
   return loading
 }
 
-// update(posts) → 새 posts. sha 충돌(409/422)이면 다시 읽고 재시도.
-export async function writeWith(update, message) {
+// update(posts) → 새 posts. 재시도는 공통 함수로 최대 2회(409/422면 sha를 다시 읽어 처음부터).
+// guard()는 PUT 바로 전에 불러요. 취소된 저장이면 여기서 throw해서 커밋하지 않아요.
+export async function writeWith(update, message, { guard } = {}) {
   const token = needAdmin()
-  for (let attempt = 0; ; attempt++) {
+  return withRetry(async () => {
     const chk = await checkPrivateRepo() // 커밋 직전 확인
     if (!chk.ok) throw new Error(chk.message)
     const { posts, sha } = await readFile(token)
     const next = update(posts)
     if (JSON.stringify(next) === JSON.stringify(posts)) { setCache(posts); return posts } // 바뀐 것이 없으면 쓰지 않아요
-    try {
-      await gh(`${R}/contents/${PRIVATE_PATH}`, {
-        token, method: 'PUT',
-        body: { message, content: utf8ToB64(`${JSON.stringify(next, null, 2)}\n`), ...(sha ? { sha } : {}) },
-      })
-      setCache(next)
-      return next
-    } catch (e) {
-      if (e instanceof GhError && (e.status === 409 || e.status === 422) && attempt < 3) {
-        await sleep(400 * 2 ** attempt)
-        continue
-      }
-      throw e
-    }
-  }
+    guard?.()
+    const res = await gh(`${R}/contents/${PRIVATE_PATH}`, {
+      token, method: 'PUT',
+      body: { message, content: utf8ToB64(`${JSON.stringify(next, null, 2)}
+`), ...(sha ? { sha } : {}) },
+    })
+    memo = { prevSha: sha, sha: res?.content?.sha, posts: next, at: Date.now() }
+    setCache(next)
+    return next
+  }, { onRetry: (e) => { if (e instanceof GhError && e.status === 409) memo = null } }) // 409면 기억을 버리고 새로 읽어요
 }
 
-export function savePrivatePost(post) {
+// 지금 파일을 다시 읽기 (예전 파일 대비 기억을 거쳐요)
+export async function readPrivateFresh() {
+  const token = needAdmin()
+  return (await readFile(token)).posts
+}
+
+export function savePrivatePost(post, opts) {
   const p = { ...post, isPublic: false }
   return writeWith((list) => {
     const i = list.findIndex((x) => String(x.id) === String(p.id))
@@ -122,9 +135,9 @@ export function savePrivatePost(post) {
     if (i >= 0) next[i] = p
     else next.push(p)
     return next
-  }, `비공개 글 저장: ${p.id}`)
+  }, `비공개 글 저장: ${p.id}`, opts)
 }
 
-export function removePrivatePost(id) {
-  return writeWith((list) => list.filter((x) => String(x.id) !== String(id)), `비공개 글 삭제: ${id}`)
+export function removePrivatePost(id, opts) {
+  return writeWith((list) => list.filter((x) => String(x.id) !== String(id)), `비공개 글 삭제: ${id}`, opts)
 }

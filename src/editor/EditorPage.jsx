@@ -15,6 +15,7 @@ import { saveDraft, loadDraft, clearDraft } from '../lib/drafts.js'
 import { exportJson, exportMarkdown, parseJson, parseMarkdown, readFile, readDataUrl } from '../lib/exportImport.js'
 import { enqueue } from '../lib/saveQueue.js'
 import { trashPost } from '../lib/trashQueue.js'
+import { isTomb, clearTomb } from '../lib/tombstones.js'
 import VisibilitySwitch from '../components/VisibilitySwitch.jsx'
 import { editorImageSrc } from '../lib/image.js'
 import { attachImageDrag } from './imageDrag.js'
@@ -139,19 +140,29 @@ export default function EditorPage({ post }) {
 
   const dirty = ok && baseline !== null && snapshot() !== baseline
 
-  // 2초마다 임시저장 (바뀐 게 있을 때만)
+  // 2초마다 임시저장 (바뀐 게 있을 때만). 저장 제출·나가기 중이거나 영구 삭제된 글이면 하지 않아요
   const lastSaved = useRef('')
+  const autoOff = useRef(false)
+  const draftWrite = useRef(Promise.resolve())
   useEffect(() => {
     if (!ok) return undefined
     const t = setInterval(() => {
+      if (autoOff.current || leaving.current || isTomb(idRef.current)) return
       const s = snapshot()
       if (s !== baseline && s !== lastSaved.current && !draft) {
         lastSaved.current = s
-        saveDraft(draftKey, JSON.parse(s)).catch(() => {})
+        draftWrite.current = saveDraft(draftKey, JSON.parse(s)).catch(() => {})
       }
     }, 2000)
     return () => clearInterval(t)
   }, [ok, snapshot, baseline, draftKey, draft])
+  // 자동 임시저장을 멈추고, 쓰는 중인 임시저장이 끝난 뒤 지워요 (늦게 끝난 쓰기가 되살리지 않게)
+  async function dropDraft({ resume = false } = {}) {
+    autoOff.current = true
+    try { await draftWrite.current } catch (e) { /* 무시 */ }
+    await clearDraft(draftKey).catch(() => {})
+    if (resume) autoOff.current = false
+  }
 
   // 임시저장 (이 브라우저에만)
   async function saveLocal() {
@@ -224,6 +235,8 @@ export default function EditorPage({ post }) {
   const createdAt = useRef(post?.createdAt || null)
   function save({ stay = false } = {}) {
     if (!title.trim()) { toast('제목을 입력해 주세요'); return false }
+    // 다른 탭에서 영구 삭제한 글: 저장하지 않고 임시저장본도 그대로 둬요
+    if (isTomb(idRef.current)) { toast('영구 삭제된 글이라 저장하지 않았어요'); return false }
     const now = new Date().toISOString()
     if (!createdAt.current) createdAt.current = now
     const p = {
@@ -241,21 +254,23 @@ export default function EditorPage({ post }) {
     enqueue('save', p, { wasPrivate: wasPrivate.current, isNew: !savedOnce.current })
     savedOnce.current = true
     wasPrivate.current = !isPublic // 다음 저장 기준
-    clearDraft(draftKey)
     if (stay) {
+      lastSaved.current = snapshot()
+      dropDraft({ resume: true })
       setBaseline(snapshot())
       return true
     }
     leaving.current = true
+    dropDraft()
     toast(isPublic ? '저장을 시작했어요. 방문자 화면에는 1~2분 뒤 보여요' : '비공개 저장을 시작했어요')
     nav(`/journal/${encodeURIComponent(p.id)}`)
     return true
   }
 
   function remove() {
-    trashPost(post) // 화면은 바로 바뀌고 커밋은 뒤에서
-    clearDraft(draftKey)
     leaving.current = true
+    trashPost(post) // 화면은 바로 바뀌고 커밋은 뒤에서
+    dropDraft()
     toast('휴지통으로 옮겼어요')
     nav('/journal')
   }
@@ -266,6 +281,7 @@ export default function EditorPage({ post }) {
       const text = await readFile(file)
       if (/\.json$/i.test(file.name)) {
         const p = parseJson(text)
+        if (p.id != null) clearTomb(p.id) // 영구 삭제한 글을 백업에서 다시 불러오면 기록을 지워요
         setTitle(p.title || '')
         if (p.category) setCategory(p.category)
         setTags((p.tags || []).join(', '))
@@ -349,7 +365,7 @@ export default function EditorPage({ post }) {
       {blocker.state === 'blocked' && (
         <Modal title="저장하지 않은 내용이 있어요" onClose={() => blocker.reset()} footer={
           <>
-            <button className="btn" onClick={async () => { await clearDraft(draftKey); leaving.current = true; blocker.proceed() }} aria-label="저장 안 하고 나가기">저장 안 하고 나가기</button>
+            <button className="btn" onClick={async () => { leaving.current = true; await dropDraft(); blocker.proceed() }} aria-label="저장 안 하고 나가기">저장 안 하고 나가기</button>
             <button className="btn" onClick={() => blocker.reset()} aria-label="계속 쓰기">계속 쓰기</button>
             <button className="btn primary" onClick={async () => { await saveRef.current(); leaving.current = true; blocker.proceed() }} aria-label="저장하고 나가기">저장하고 나가기</button>
           </>
