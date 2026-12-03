@@ -46,6 +46,7 @@ export default function JournalPost() {
   const admin = useAdmin().status === 'admin'
   const [askDelete, setAskDelete] = useState(false)
   const [askPublic, setAskPublic] = useState(false)
+  const [copying, setCopying] = useState(false)
   const list = useMemo(() => sortPosts(listPosts(st.posts, admin)), [st.posts, admin])
   const idx = list.findIndex((p) => String(p.id) === id)
   const post = idx >= 0 ? list[idx] : null
@@ -84,6 +85,21 @@ export default function JournalPost() {
       im.onclick = () => setLb(i)
     })
   }, [clean])
+
+  // 네이버 블로그용 복사: 서식은 인라인으로, 수식은 그림으로, 사진은 사이트 전체 주소로
+  async function copyNaver() {
+    if (!body.current) return
+    setCopying(true)
+    try {
+      const { copyForNaver } = await import('../lib/naverCopy.js')
+      const r = await copyForNaver(body.current)
+      toast(`네이버 블로그용으로 복사했어요. 네이버 글쓰기 본문에 붙여 넣으세요${r.math ? ` (수식 ${r.math}개는 그림)` : ''}`)
+    } catch (e) {
+      toast(`복사하지 못했어요: ${e?.message || e}`)
+    } finally {
+      setCopying(false)
+    }
+  }
 
   if (st.status === 'loading') return <Page><Card><Empty>불러오고 있어요.</Empty></Card></Page>
   if (!post) {
@@ -141,6 +157,7 @@ export default function JournalPost() {
             <div className="admin-row">
               <VisibilitySwitch value={!isPrivate} onChange={(pub) => (pub ? setAskPublic(true) : setVisibility(false))} />
               <Link to={`/write/${encodeURIComponent(post.id)}`} className="tag-link" aria-label="이 글 수정">수정</Link>
+              <button className="tag-link" onClick={copyNaver} disabled={copying} aria-label="네이버 블로그용으로 복사">{copying ? '복사 중…' : '네이버용 복사'}</button>
               <button className="tag-link danger" onClick={() => setAskDelete(true)} aria-label="이 글 삭제">삭제</button>
             </div>
           </AdminOnly>
