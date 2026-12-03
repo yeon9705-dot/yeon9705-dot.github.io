@@ -1,10 +1,11 @@
 // 네이버 블로그용 복사 (관리자): 글 본문을 네이버 글쓰기 화면에 붙여 넣기 좋게 바꿔 리치 텍스트로 복사해요.
 // - 서식: 사이트 CSS 대신 태그마다 정한 인라인 스타일(밝은 배경 기준)을 넣어요. 글에 이미 있는 style(정렬·글자색 등)은 그대로
 // - 수식: 화면에 그려진 KaTeX를 글꼴째 3배 해상도 PNG로 (흰 배경, 검은 글자 — 다크 모드여도 같아요)
-// - 사진: 사이트 주소(/journal/images/…)는 실제 사이트의 전체 주소로
+// - 사진: 어디에도 올리지 않고 「[사진 n]」 표시만 남겨요 (네이버에서 직접 넣기)
 // - id·class·data-* 같은 사이트 전용 속성은 지워요
-// - 네이버는 붙여 넣은 data: 그림을 버려요. 그래서 수식 그림(과 허락하면 비공개 글의 사진)을
-//   공개 저장소 public/naver/<내용 해시>.png 로 올리고 그 전체 주소(raw.githubusercontent.com, 커밋 즉시 열림)를 넣어요
+// - 네이버는 붙여 넣은 data: 그림을 버려요. 그래서 공개 글의 수식 그림만 공개 저장소 public/naver/<내용 해시>.png 로
+//   올리고 그 전체 주소(raw.githubusercontent.com, 커밋 즉시 열림)를 넣어요. 비공개 글은 아무것도 올리지 않고
+//   「[수식 n]」 표시를 남긴 뒤 그림을 하나씩 클립보드에 복사해 붙여 넣게 해요
 import { SITE } from '../config.js'
 import { OWNER, PUBLIC_REPO, BRANCH } from './github.js'
 
@@ -42,7 +43,28 @@ const BASE = {
 const MATH = '[data-type="math-inline"], [data-type="math-block"]'
 
 // 수식 하나 → PNG <img>
-async function mathToImg(src, toPng) {
+async function mathToImg(m, toPng) {
+  // 블록 수식은 줄 전체 폭이라 그대로 찍으면 양옆이 비어요 → 그리는 동안만 수식 폭으로 줄여요
+  const disp = m.querySelector('.katex-display')
+  const inner = disp?.querySelector(':scope > .katex')
+  const src = disp || m
+  const saved = disp ? [disp.style.cssText, inner?.style.cssText] : null
+  if (disp) {
+    disp.style.display = 'inline-block'
+    disp.style.margin = '0'
+    if (inner) inner.style.display = 'inline-block'
+  }
+  try {
+    return await drawMath(m, src, toPng)
+  } finally {
+    if (disp) {
+      disp.style.cssText = saved[0]
+      if (inner) inner.style.cssText = saved[1]
+    }
+  }
+}
+
+async function drawMath(m, src, toPng) {
   const r = src.getBoundingClientRect()
   const w = Math.max(1, Math.ceil(r.width))
   const h = Math.max(1, Math.ceil(r.height))
@@ -59,7 +81,7 @@ async function mathToImg(src, toPng) {
   img.src = dataUrl
   img.width = w
   img.height = h
-  img.alt = src.getAttribute('data-latex') || '수식'
+  img.alt = m.getAttribute('data-latex') || '수식'
   img.setAttribute('style', `width:${w}px; height:${h}px; vertical-align:middle;`)
   return img
 }
@@ -83,39 +105,59 @@ function clean(el) {
   }
 }
 
-// 본문 요소(화면에 그려진 것) → { html, text, math }
-export async function buildNaverHtml(bodyEl, { photos = true } = {}) {
+const MARK = 'display:inline-block; padding:2px 8px; border:1px dashed #8b95a1; border-radius:4px; color:#4e5968; background:#f9fafb; font-size:10pt;'
+function marker(text) {
+  const s = document.createElement('span')
+  s.setAttribute('style', MARK)
+  s.textContent = `[${text}]`
+  return s
+}
+
+// 본문 요소(화면에 그려진 것) → { html, text, math, photos, items }
+// - 사진: 어디에도 올리지 않고 「[사진 n]」 표시만 (네이버에서 직접 넣어요)
+// - 수식: hostMath(공개 글)면 그림으로, 아니면(비공개 글) 「[수식 n]」 표시 + items에 그림을 담아 하나씩 복사하게
+export async function buildNaverHtml(bodyEl, { hostMath = false } = {}) {
   const { toPng } = await import('html-to-image')
   const maths = [...bodyEl.querySelectorAll(MATH)]
   const imgs = []
   for (const m of maths) imgs.push(await mathToImg(m, toPng))
 
   const clone = bodyEl.cloneNode(true)
-  // 수식 그림을 넣기 전에: 허락하지 않았으면 본문의 data: 사진(비공개 글 사진)을 빼요
-  let skipped = 0
-  if (!photos) clone.querySelectorAll('img').forEach((im) => {
-    if (/^data:/i.test(im.getAttribute('src') || '')) { im.remove(); skipped++ }
+  const photos = [...clone.querySelectorAll('img')]
+  photos.forEach((im, i) => {
+    const mk = marker(`사진 ${i + 1}`)
+    const fig = im.closest('figure')
+    if (fig && fig.querySelectorAll('img').length === 1) {
+      const p = document.createElement('p')
+      p.appendChild(mk)
+      fig.replaceWith(p)
+    } else im.replaceWith(mk)
   })
-  const cmaths = [...clone.querySelectorAll(MATH)]
-  cmaths.forEach((m, i) => {
+  const items = []
+  ;[...clone.querySelectorAll(MATH)].forEach((m, i) => {
+    let node = imgs[i]
+    if (!hostMath) {
+      items.push({ label: `수식 ${i + 1}`, src: imgs[i].src, tex: imgs[i].alt, width: imgs[i].width, height: imgs[i].height })
+      node = marker(`수식 ${i + 1}`)
+    }
     if (m.getAttribute('data-type') === 'math-block') {
       const p = document.createElement('p')
       p.setAttribute('style', 'text-align:center; margin:12px 0;')
-      p.appendChild(imgs[i])
+      p.appendChild(node)
       m.replaceWith(p)
-    } else m.replaceWith(imgs[i])
+    } else m.replaceWith(node)
   })
   clone.querySelectorAll('*').forEach(clean)
   const wrap = document.createElement('div')
   wrap.setAttribute('style', `color:${TEXT}; font-size:12pt; line-height:1.8;`)
   wrap.append(...clone.childNodes)
-  return { html: wrap.outerHTML, text: bodyEl.innerText, math: maths.length, skipped }
+  return { html: wrap.outerHTML, text: bodyEl.innerText, math: maths.length, photos: photos.length, items }
 }
 
 export const HOST_DIR = 'public/naver'
 const RAW = `https://raw.githubusercontent.com/${OWNER}/${PUBLIC_REPO}/${BRANCH}`
 
-// html 안의 data: 그림을 공개 저장소에 올리고 전체 주소로 바꿔요 (이미 있으면 다시 올리지 않음, 커밋 1개)
+// (공개 글만) html 안의 data: 수식 그림을 공개 저장소에 올리고 전체 주소로 바꿔요 (이미 있으면 다시 올리지 않음, 커밋 1개)
 async function hostImages(html) {
   const { dataUrlToFile } = await import('./image.js')
   const { commitWith } = await import('./publish.js')
@@ -134,15 +176,22 @@ async function hostImages(html) {
     const need = []
     for (const f of files) if (!(await ctx.exists(f.path))) need.push(f)
     return { files: need, result: need.length }
-  }, `네이버 복사용 그림 ${files.length}개`)
+  }, `네이버 복사용 수식 그림 ${files.length}개`)
   return { html: html.replace(re, (all, a, d, b) => `${a}${map.get(d) || d}${b}`), uploaded: result }
 }
 
+// 그림 하나를 클립보드에 (네이버에 Ctrl+V 하면 네이버가 직접 올려요)
+export async function copyImage(src) {
+  const blob = fetch(src).then((r) => r.blob()).then((b) => (b.type === 'image/png' ? b : new Blob([b], { type: 'image/png' })))
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])
+}
+
 // 클립보드에 리치 텍스트로. 클립보드 쓰기는 누른 순간에 시작하고 내용은 준비되면 채워요(올리기에 몇 초 걸려서)
-// photos: 비공개 글의 data: 사진도 올릴지 (사용자가 허락했을 때만)
-export async function copyForNaver(bodyEl, { photos = false } = {}) {
+// isPublic: 공개 글일 때만 수식 그림을 공개 저장소에 올려요. 비공개 글은 아무것도 올리지 않아요
+export async function copyForNaver(bodyEl, { isPublic = false } = {}) {
   const job = (async () => {
-    const r = await buildNaverHtml(bodyEl, { photos })
+    const r = await buildNaverHtml(bodyEl, { hostMath: isPublic })
+    if (!isPublic) return { ...r, uploaded: 0 }
     const h = await hostImages(r.html)
     return { ...r, html: h.html, uploaded: h.uploaded }
   })()

@@ -8,7 +8,7 @@ import Toc from '../components/Toc.jsx'
 import Lightbox from '../components/Lightbox.jsx'
 import BackToTop from '../components/BackToTop.jsx'
 import AdminOnly from '../components/AdminOnly.jsx'
-import { Confirm } from '../components/Modal.jsx'
+import Modal, { Confirm } from '../components/Modal.jsx'
 import { toast } from '../components/ui.jsx'
 import VisibilitySwitch from '../components/VisibilitySwitch.jsx'
 import { usePosts } from '../lib/store.js'
@@ -47,7 +47,7 @@ export default function JournalPost() {
   const [askDelete, setAskDelete] = useState(false)
   const [askPublic, setAskPublic] = useState(false)
   const [copying, setCopying] = useState(false)
-  const [askPhotos, setAskPhotos] = useState(0)
+  const [mathItems, setMathItems] = useState(null)
   const list = useMemo(() => sortPosts(listPosts(st.posts, admin)), [st.posts, admin])
   const idx = list.findIndex((p) => String(p.id) === id)
   const post = idx >= 0 ? list[idx] : null
@@ -87,24 +87,20 @@ export default function JournalPost() {
     })
   }, [clean])
 
-  // 네이버 블로그용 복사: 서식은 인라인으로, 수식은 그림으로(공개 저장소에 올림), 사진은 사이트 전체 주소로
-  // 비공개 글의 사진은 data:로 들어 있어 네이버가 버려요 → 공개 저장소에 올려도 되는지 먼저 물어요
-  function startCopyNaver() {
-    if (!body.current) return
-    const n = [...body.current.querySelectorAll('img')].filter((im) => /^data:/i.test(im.getAttribute('src') || '')).length
-    if (n) setAskPhotos(n)
-    else copyNaver(false)
-  }
-  async function copyNaver(photos) {
+  // 네이버 블로그용 복사: 서식은 인라인으로. 사진은 「[사진 n]」 표시만(어디에도 올리지 않음)
+  // 수식: 공개 글은 그림을 공개 저장소에 올려 함께 붙고, 비공개 글은 아무것도 올리지 않고 하나씩 복사하는 창을 띄워요
+  async function copyNaver() {
     if (!body.current) return
     setCopying(true)
     try {
       const { copyForNaver } = await import('../lib/naverCopy.js')
-      const r = await copyForNaver(body.current, { photos })
+      const r = await copyForNaver(body.current, { isPublic: post.isPublic !== false })
       const parts = []
-      if (r.math) parts.push(`수식 ${r.math}개는 그림`)
-      if (r.skipped) parts.push(`사진 ${r.skipped}장은 뺐어요`)
+      if (r.math && !r.items.length) parts.push(`수식 ${r.math}개는 그림`)
+      if (r.items.length) parts.push(`수식 ${r.items.length}개는 [수식 n] 표시`)
+      if (r.photos) parts.push(`사진 ${r.photos}장은 [사진 n] 표시`)
       toast(`네이버 블로그용으로 복사했어요. 네이버 글쓰기 본문에 붙여 넣으세요${parts.length ? ` (${parts.join(', ')})` : ''}`)
+      if (r.items.length) setMathItems(r.items)
     } catch (e) {
       toast(`복사하지 못했어요: ${e?.message || e}`)
     } finally {
@@ -168,7 +164,7 @@ export default function JournalPost() {
             <div className="admin-row">
               <VisibilitySwitch value={!isPrivate} onChange={(pub) => (pub ? setAskPublic(true) : setVisibility(false))} />
               <Link to={`/write/${encodeURIComponent(post.id)}`} className="tag-link" aria-label="이 글 수정">수정</Link>
-              <button className="tag-link" onClick={startCopyNaver} disabled={copying} aria-label="네이버 블로그용으로 복사">{copying ? '복사 중…' : '네이버용 복사'}</button>
+              <button className="tag-link" onClick={copyNaver} disabled={copying} aria-label="네이버 블로그용으로 복사">{copying ? '복사 중…' : '네이버용 복사'}</button>
               <button className="tag-link danger" onClick={() => setAskDelete(true)} aria-label="이 글 삭제">삭제</button>
             </div>
           </AdminOnly>
@@ -195,17 +191,44 @@ export default function JournalPost() {
         <Confirm title="휴지통으로 이동" danger okLabel="휴지통으로" onOk={doDelete} onClose={() => setAskDelete(false)}
           message={`「${post.title}」을(를) 휴지통으로 옮길까요? 휴지통에서 30일 동안 보관된 뒤 자동으로 영구 삭제돼요.${post.isPublic === false ? '' : ' 방문자 화면에서는 1~2분 뒤 사라져요.'}`} />
       )}
-      {askPhotos > 0 && (
-        <Confirm title="네이버용 복사" okLabel="사진도 올리기" cancelLabel="사진 빼고 복사"
-          onOk={() => { setAskPhotos(0); copyNaver(true) }}
-          onCancel={() => { setAskPhotos(0); copyNaver(false) }}
-          onClose={() => setAskPhotos(0)}
-          message={`이 글의 사진 ${askPhotos}장은 비공개 저장소에만 있어서 네이버가 가져가지 못해요. 공개 저장소(public/naver)에 올리면 함께 붙어요. 올린 사진은 누구나 주소로 볼 수 있고 Git 기록에 남아요.`} />
-      )}
+      {mathItems && <NaverMath items={mathItems} onClose={() => setMathItems(null)} />}
       {askPublic && (
         <Confirm title="공개로 바꾸기" okLabel="공개" onOk={() => { setAskPublic(false); setVisibility(true) }} onClose={() => setAskPublic(false)}
           message="공개로 바꾸면 누구나 볼 수 있고, 나중에 다시 비공개로 바꿔도 Git 기록에 남아요." />
       )}
     </Page>
+  )
+}
+
+// 비공개 글의 수식: 하나씩 그림으로 복사해 네이버의 [수식 n] 자리에 붙여 넣어요 (네이버가 직접 올려요)
+function NaverMath({ items, onClose }) {
+  async function copy(it, kind) {
+    try {
+      if (kind === 'tex') await navigator.clipboard.writeText(it.tex)
+      else {
+        const { copyImage } = await import('../lib/naverCopy.js')
+        await copyImage(it.src)
+      }
+      toast(`${it.label} ${kind === 'tex' ? 'TeX' : '그림'}을 복사했어요. 네이버의 [${it.label}] 자리에 붙여 넣으세요`)
+    } catch (e) {
+      toast(`복사하지 못했어요: ${e?.message || e}`)
+    }
+  }
+  return (
+    <Modal title="수식 붙여 넣기" onClose={onClose} wide>
+      <p className="naver-math-note">비공개 글이라 수식 그림을 어디에도 올리지 않았어요. 네이버에 본문을 붙여 넣은 뒤, [수식 n] 표시를 지우고 그 자리에 아래 그림을 하나씩 붙여 넣으세요.</p>
+      <ul className="naver-math">
+        {items.map((it) => (
+          <li key={it.label}>
+            <strong>{it.label}</strong>
+            <img src={it.src} alt={it.tex} width={it.width} height={it.height} />
+            <span className="naver-math-btns">
+              <button className="btn" onClick={() => copy(it, 'img')} aria-label={`${it.label} 그림 복사`}>그림 복사</button>
+              <button className="btn" onClick={() => copy(it, 'tex')} aria-label={`${it.label} TeX 복사`}>TeX 복사</button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </Modal>
   )
 }
