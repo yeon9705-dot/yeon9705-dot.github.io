@@ -3,7 +3,10 @@
 // - 수식: 화면에 그려진 KaTeX를 글꼴째 3배 해상도 PNG로 (흰 배경, 검은 글자 — 다크 모드여도 같아요)
 // - 사진: 사이트 주소(/journal/images/…)는 실제 사이트의 전체 주소로
 // - id·class·data-* 같은 사이트 전용 속성은 지워요
+// - 네이버는 붙여 넣은 data: 그림을 버려요. 그래서 수식 그림(과 허락하면 비공개 글의 사진)을
+//   공개 저장소 public/naver/<내용 해시>.png 로 올리고 그 전체 주소(raw.githubusercontent.com, 커밋 즉시 열림)를 넣어요
 import { SITE } from '../config.js'
+import { OWNER, PUBLIC_REPO, BRANCH } from './github.js'
 
 const SITE_ORIGIN = `https://${SITE.githubId}.github.io`
 const TEXT = '#191f28'
@@ -81,13 +84,18 @@ function clean(el) {
 }
 
 // 본문 요소(화면에 그려진 것) → { html, text, math }
-export async function buildNaverHtml(bodyEl) {
+export async function buildNaverHtml(bodyEl, { photos = true } = {}) {
   const { toPng } = await import('html-to-image')
   const maths = [...bodyEl.querySelectorAll(MATH)]
   const imgs = []
   for (const m of maths) imgs.push(await mathToImg(m, toPng))
 
   const clone = bodyEl.cloneNode(true)
+  // 수식 그림을 넣기 전에: 허락하지 않았으면 본문의 data: 사진(비공개 글 사진)을 빼요
+  let skipped = 0
+  if (!photos) clone.querySelectorAll('img').forEach((im) => {
+    if (/^data:/i.test(im.getAttribute('src') || '')) { im.remove(); skipped++ }
+  })
   const cmaths = [...clone.querySelectorAll(MATH)]
   cmaths.forEach((m, i) => {
     if (m.getAttribute('data-type') === 'math-block') {
@@ -101,18 +109,51 @@ export async function buildNaverHtml(bodyEl) {
   const wrap = document.createElement('div')
   wrap.setAttribute('style', `color:${TEXT}; font-size:12pt; line-height:1.8;`)
   wrap.append(...clone.childNodes)
-  return { html: wrap.outerHTML, text: bodyEl.innerText, math: maths.length }
+  return { html: wrap.outerHTML, text: bodyEl.innerText, math: maths.length, skipped }
 }
 
-// 클립보드에 리치 텍스트로 (안 되면 선택 영역 복사로)
-export async function copyForNaver(bodyEl) {
-  const r = await buildNaverHtml(bodyEl)
+export const HOST_DIR = 'public/naver'
+const RAW = `https://raw.githubusercontent.com/${OWNER}/${PUBLIC_REPO}/${BRANCH}`
+
+// html 안의 data: 그림을 공개 저장소에 올리고 전체 주소로 바꿔요 (이미 있으면 다시 올리지 않음, 커밋 1개)
+async function hostImages(html) {
+  const { dataUrlToFile } = await import('./image.js')
+  const { commitWith } = await import('./publish.js')
+  const re = /(<img\b[^>]*?\bsrc=")(data:[^"]+)(")/gi
+  const found = [...new Set([...html.matchAll(re)].map((m) => m[2]))]
+  if (!found.length) return { html, uploaded: 0 }
+  const map = new Map()
+  const files = []
+  for (const d of found) {
+    const f = await dataUrlToFile(d)
+    const path = `${HOST_DIR}/${f.path.split('/').pop()}`
+    map.set(d, `${RAW}/${path}`)
+    files.push({ path, base64: f.base64 })
+  }
+  const { result } = await commitWith(async (ctx) => {
+    const need = []
+    for (const f of files) if (!(await ctx.exists(f.path))) need.push(f)
+    return { files: need, result: need.length }
+  }, `네이버 복사용 그림 ${files.length}개`)
+  return { html: html.replace(re, (all, a, d, b) => `${a}${map.get(d) || d}${b}`), uploaded: result }
+}
+
+// 클립보드에 리치 텍스트로. 클립보드 쓰기는 누른 순간에 시작하고 내용은 준비되면 채워요(올리기에 몇 초 걸려서)
+// photos: 비공개 글의 data: 사진도 올릴지 (사용자가 허락했을 때만)
+export async function copyForNaver(bodyEl, { photos = false } = {}) {
+  const job = (async () => {
+    const r = await buildNaverHtml(bodyEl, { photos })
+    const h = await hostImages(r.html)
+    return { ...r, html: h.html, uploaded: h.uploaded }
+  })()
   try {
     await navigator.clipboard.write([new ClipboardItem({
-      'text/html': new Blob([r.html], { type: 'text/html' }),
-      'text/plain': new Blob([r.text], { type: 'text/plain' }),
+      'text/html': job.then((r) => new Blob([r.html], { type: 'text/html' })),
+      'text/plain': job.then((r) => new Blob([r.text], { type: 'text/plain' })),
     })])
+    return await job
   } catch (e) {
+    const r = await job // 올리기 실패면 여기서 그 오류가 나가요
     const box = document.createElement('div')
     box.contentEditable = 'true'
     box.style.cssText = 'position:fixed; left:-10000px; top:0;'
@@ -126,7 +167,7 @@ export async function copyForNaver(bodyEl) {
     const ok = document.execCommand('copy')
     sel.removeAllRanges()
     box.remove()
-    if (!ok) throw new Error('클립보드에 복사하지 못했어요.')
+    if (!ok) throw new Error('클립보드에 복사하지 못했어요. 다시 한 번 눌러 주세요.')
+    return r
   }
-  return r
 }

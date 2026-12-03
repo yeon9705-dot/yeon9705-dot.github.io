@@ -47,6 +47,7 @@ export default function JournalPost() {
   const [askDelete, setAskDelete] = useState(false)
   const [askPublic, setAskPublic] = useState(false)
   const [copying, setCopying] = useState(false)
+  const [askPhotos, setAskPhotos] = useState(0)
   const list = useMemo(() => sortPosts(listPosts(st.posts, admin)), [st.posts, admin])
   const idx = list.findIndex((p) => String(p.id) === id)
   const post = idx >= 0 ? list[idx] : null
@@ -86,14 +87,24 @@ export default function JournalPost() {
     })
   }, [clean])
 
-  // 네이버 블로그용 복사: 서식은 인라인으로, 수식은 그림으로, 사진은 사이트 전체 주소로
-  async function copyNaver() {
+  // 네이버 블로그용 복사: 서식은 인라인으로, 수식은 그림으로(공개 저장소에 올림), 사진은 사이트 전체 주소로
+  // 비공개 글의 사진은 data:로 들어 있어 네이버가 버려요 → 공개 저장소에 올려도 되는지 먼저 물어요
+  function startCopyNaver() {
+    if (!body.current) return
+    const n = [...body.current.querySelectorAll('img')].filter((im) => /^data:/i.test(im.getAttribute('src') || '')).length
+    if (n) setAskPhotos(n)
+    else copyNaver(false)
+  }
+  async function copyNaver(photos) {
     if (!body.current) return
     setCopying(true)
     try {
       const { copyForNaver } = await import('../lib/naverCopy.js')
-      const r = await copyForNaver(body.current)
-      toast(`네이버 블로그용으로 복사했어요. 네이버 글쓰기 본문에 붙여 넣으세요${r.math ? ` (수식 ${r.math}개는 그림)` : ''}`)
+      const r = await copyForNaver(body.current, { photos })
+      const parts = []
+      if (r.math) parts.push(`수식 ${r.math}개는 그림`)
+      if (r.skipped) parts.push(`사진 ${r.skipped}장은 뺐어요`)
+      toast(`네이버 블로그용으로 복사했어요. 네이버 글쓰기 본문에 붙여 넣으세요${parts.length ? ` (${parts.join(', ')})` : ''}`)
     } catch (e) {
       toast(`복사하지 못했어요: ${e?.message || e}`)
     } finally {
@@ -157,7 +168,7 @@ export default function JournalPost() {
             <div className="admin-row">
               <VisibilitySwitch value={!isPrivate} onChange={(pub) => (pub ? setAskPublic(true) : setVisibility(false))} />
               <Link to={`/write/${encodeURIComponent(post.id)}`} className="tag-link" aria-label="이 글 수정">수정</Link>
-              <button className="tag-link" onClick={copyNaver} disabled={copying} aria-label="네이버 블로그용으로 복사">{copying ? '복사 중…' : '네이버용 복사'}</button>
+              <button className="tag-link" onClick={startCopyNaver} disabled={copying} aria-label="네이버 블로그용으로 복사">{copying ? '복사 중…' : '네이버용 복사'}</button>
               <button className="tag-link danger" onClick={() => setAskDelete(true)} aria-label="이 글 삭제">삭제</button>
             </div>
           </AdminOnly>
@@ -183,6 +194,13 @@ export default function JournalPost() {
       {askDelete && (
         <Confirm title="휴지통으로 이동" danger okLabel="휴지통으로" onOk={doDelete} onClose={() => setAskDelete(false)}
           message={`「${post.title}」을(를) 휴지통으로 옮길까요? 휴지통에서 30일 동안 보관된 뒤 자동으로 영구 삭제돼요.${post.isPublic === false ? '' : ' 방문자 화면에서는 1~2분 뒤 사라져요.'}`} />
+      )}
+      {askPhotos > 0 && (
+        <Confirm title="네이버용 복사" okLabel="사진도 올리기" cancelLabel="사진 빼고 복사"
+          onOk={() => { setAskPhotos(0); copyNaver(true) }}
+          onCancel={() => { setAskPhotos(0); copyNaver(false) }}
+          onClose={() => setAskPhotos(0)}
+          message={`이 글의 사진 ${askPhotos}장은 비공개 저장소에만 있어서 네이버가 가져가지 못해요. 공개 저장소(public/naver)에 올리면 함께 붙어요. 올린 사진은 누구나 주소로 볼 수 있고 Git 기록에 남아요.`} />
       )}
       {askPublic && (
         <Confirm title="공개로 바꾸기" okLabel="공개" onOk={() => { setAskPublic(false); setVisibility(true) }} onClose={() => setAskPublic(false)}

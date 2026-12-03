@@ -28,11 +28,11 @@ export default function Modal({ title, onClose, children, footer, wide }) {
 }
 
 // 확인 창 (삭제 등)
-export function Confirm({ title, message, okLabel = '확인', danger, busy, onOk, onClose }) {
+export function Confirm({ title, message, okLabel = '확인', cancelLabel = '취소', onCancel, danger, busy, onOk, onClose }) {
   return (
     <Modal title={title} onClose={onClose} footer={
       <>
-        <button className="btn" onClick={onClose} aria-label="취소">취소</button>
+        <button className="btn" onClick={onCancel || onClose} aria-label={cancelLabel}>{cancelLabel}</button>
         <button className={`btn primary${danger ? ' danger' : ''}`} onClick={onOk} disabled={busy} aria-label={okLabel}>{busy ? '처리 중…' : okLabel}</button>
       </>
     }>
