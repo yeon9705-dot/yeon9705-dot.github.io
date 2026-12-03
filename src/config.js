@@ -5,7 +5,7 @@ export const SITE = {
   githubId: 'yeon9705-dot',
   accent: '#3182f6',
   // 「GitHub로 로그인」 중계 Worker 주소 (예: https://nurungji-auth.<이름>.workers.dev). 비어 있으면 토큰 입력만 보여요
-  authWorker: '',
+  authWorker: 'https://nurungji-auth.yeon9705.workers.dev',
 }
 
 // 연구 일지 카테고리 (목록의 칩 순서)

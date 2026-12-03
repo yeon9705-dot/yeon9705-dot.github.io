@@ -6,7 +6,7 @@ compatibility_date = "2025-06-01"
 
 [vars]
 # GitHub App 화면의 Client ID (Iv… 로 시작)
-GITHUB_CLIENT_ID = ""
+GITHUB_CLIENT_ID = "Iv23li1xOfMCyAJR5Klj"
 # 로그인을 허용할 GitHub 계정 하나
 ALLOWED_LOGIN = "yeon9705-dot"
 # 로그인 뒤 돌아갈 수 있는 주소 (정확히 같아야 해요)
