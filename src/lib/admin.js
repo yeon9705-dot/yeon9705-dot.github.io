@@ -65,46 +65,53 @@ export async function login(token, remember) {
   }
 }
 
-// ── 「GitHub로 로그인」 (중계 Worker, auth-worker/) ──
-// 1) 브라우저가 nonce를 만들어 sessionStorage에 두고, 그 SHA-256만 Worker에 보내요.
-// 2) Worker가 GitHub 로그인 → 토큰 교환 → 계정 확인 뒤 <사이트>/#gh_token=…&gh_n=… 로 돌려보내요.
-// 3) 사이트는 열리자마자 주소창에서 #… 를 지우고, gh_n이 내 nonce의 해시와 같을 때만 토큰을 받아요.
-const OAUTH_KEY = 'gh-login'
-const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-const sha = async (s) => b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))
+// ── 「GitHub로 로그인」 (GitHub 기기 로그인, 중계 Worker auth-worker/) ──
+// 1) Worker가 GitHub에서 코드를 받아 줘요 → 화면에 코드를 보여 주고 사용자는 GitHub 창에 입력
+// 2) 끝날 때까지 몇 초마다 Worker에 물어요. 허용된 계정이면 Worker가 토큰을 돌려줘요 → 기존 확인(login)으로
+// Client Secret이 필요 없고, Worker는 토큰을 저장하지 않아요.
 export const oauthEnabled = () => !!SITE.authWorker
-
-export async function startOAuth(remember) {
-  const nonce = b64url(crypto.getRandomValues(new Uint8Array(32)))
-  sessionStorage.setItem(OAUTH_KEY, JSON.stringify({ nonce, remember: !!remember, back: location.pathname + location.search }))
-  const q = new URLSearchParams({ redirect: `${location.origin}/`, n: await sha(nonce) })
-  location.assign(`${SITE.authWorker.replace(/\/$/, '')}/login?${q}`)
+const workerUrl = (path) => `${SITE.authWorker.replace(/\/$/, '')}${path}`
+async function callWorker(path, body) {
+  const r = await fetch(workerUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(20000) })
+  const j = await r.json().catch(() => ({}))
+  if (!r.ok && !j.error) j.error = `http_${r.status}`
+  return j
 }
-
-const OAUTH_ERRORS = {
-  denied: 'GitHub 로그인을 취소했어요.',
+const DEVICE_ERRORS = {
+  access_denied: 'GitHub에서 로그인을 취소했어요.',
+  expired_token: '코드 입력 시간이 지났어요. 다시 시도해 주세요.',
   account: '이 사이트의 관리자 계정이 아니에요.',
-  exchange: 'GitHub에서 로그인을 마치지 못했어요. 다시 시도해 주세요.',
-  nocode: 'GitHub에서 로그인을 마치지 못했어요. 다시 시도해 주세요.',
+  device_flow_disabled: 'GitHub App 설정에서 「Enable Device Flow」가 꺼져 있어요.',
+  origin: '이 주소에서는 GitHub 로그인을 쓸 수 없어요.',
+}
+const deviceError = (e) => DEVICE_ERRORS[e] || `GitHub 로그인에 실패했어요. (${e})`
+
+// → { ok, user_code, verification_uri, device_code, interval, expires_in } | { ok: false, message }
+export async function startDeviceLogin() {
+  try {
+    const d = await callWorker('/device/start')
+    if (d.error || !d.user_code) return { ok: false, message: deviceError(d.error || 'start') }
+    return { ok: true, ...d }
+  } catch (e) {
+    return { ok: false, message: '로그인 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.' }
+  }
 }
 
-// 사이트를 열 때 맨 먼저 불러요. 로그인에서 돌아온 게 아니면 null.
-// 주소창 정리는 바로(동기), 확인은 뒤에서 → { done: Promise<{ ok, message }> }
-export function finishOAuth() {
-  const h = location.hash
-  if (!/^#gh_(token|error)=/.test(h)) return null
-  const p = new URLSearchParams(h.slice(1))
-  let saved = null
-  try { saved = JSON.parse(sessionStorage.getItem(OAUTH_KEY) || 'null') } catch (e) { saved = null }
-  try { sessionStorage.removeItem(OAUTH_KEY) } catch (e) { /* 무시 */ }
-  // 토큰이 기록에 남지 않게 주소를 바로 바꿔요
-  history.replaceState(null, '', saved?.back && saved.back.startsWith('/') ? saved.back : '/')
-  const done = (async () => {
-    if (p.get('gh_error')) return { ok: false, message: OAUTH_ERRORS[p.get('gh_error')] || 'GitHub 로그인에 실패했어요.' }
-    if (!saved?.nonce || p.get('gh_n') !== (await sha(saved.nonce))) return { ok: false, message: '이 브라우저에서 시작한 로그인이 아니라서 받지 않았어요. 다시 로그인해 주세요.' }
-    return login(p.get('gh_token'), saved.remember)
-  })()
-  return { done }
+// 사용자가 GitHub에서 승인할 때까지 기다려요. signal로 멈출 수 있어요.
+export async function waitDeviceLogin(d, remember, signal) {
+  let wait = Math.max(5, d.interval || 5) * 1000
+  const until = Date.now() + (d.expires_in || 900) * 1000
+  while (Date.now() < until) {
+    await new Promise((res) => setTimeout(res, wait))
+    if (signal?.aborted) return { ok: false, cancelled: true }
+    let r
+    try { r = await callWorker('/device/poll', { device_code: d.device_code }) } catch (e) { continue } // 잠깐 끊겨도 계속
+    if (signal?.aborted) return { ok: false, cancelled: true }
+    if (r.pending) { if (r.interval) wait = Math.max(wait, r.interval * 1000 + 1000); continue }
+    if (r.token) return login(r.token, remember)
+    return { ok: false, message: deviceError(r.error || 'failed') }
+  }
+  return { ok: false, message: DEVICE_ERRORS.expired_token }
 }
 
 // 사이트를 열 때 저장된 토큰이 있으면 다시 확인

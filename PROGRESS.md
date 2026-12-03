@@ -303,6 +303,20 @@
 - 고친 것: 시작할 때 띄운 알림이 개발 서버에서 화면이 뜨기 전에 사라지던 것 → 화면 로드 뒤에 띄움
 - 확인 못 한 것: 실제 Cloudflare·GitHub App(사용자 설정 대기). 네이버 블로그용 복사는 아직
 
+### 9단계 (2) GitHub 로그인을 기기 로그인으로 변경 (2026-12-03)
+- 바꾼 이유: 사용자 계정의 GitHub App 설정 화면에 Client secret을 만드는 곳이 없음(웹훅 Secret과 Private key만 있음). 웹 로그인 방식은 Client secret이 꼭 필요해서 쓸 수 없음
+- GitHub 기기 로그인(device flow): 로그인 창에서 「GitHub로 로그인」 → Worker가 GitHub에서 코드를 받아 줌 → 코드를 화면에 크게 보여 주고 복사, GitHub 코드 입력 화면을 새 탭으로 → 사용자가 승인할 때까지 5초 이상 간격으로 확인(slow_down이면 늘림, 15분 만료) → 허용 계정이면 토큰 → 기존 확인(`login`). 취소·창 닫기로 멈춤
+- Worker(`auth-worker/`): `/device/start`, `/device/poll` 두 개만. 비밀값 없음. 허용한 사이트 주소(Origin)에서 온 요청만 받음. 허용 계정(`ALLOWED_LOGIN`)이 아니면 토큰을 돌려주지 않음. 저장 없음, 캐시 금지
+- 사이트: CSP `connect-src`에 Worker 주소 추가. 이전 방식(주소창 `#` 토큰 받기) 코드는 지움
+- 남는 위험: 남이 보낸 코드를 GitHub에 넣으면 그 사람이 로그인됨 → 로그인 창에 「이 창에 직접 뜬 코드만 넣으세요」 표시
+- 사용자 설정: GitHub App의 「Enable Device Flow」를 켜야 함(배포한 Worker로 실제 GitHub에 물어 `device_flow_disabled` 확인)
+
+**확인 결과**
+- Worker(Node, 가짜 GitHub): 15개 통과 — 다른 사이트·Origin 없음·GET 거부, 사전 확인 허용, 코드 발급(GitHub에는 client_id만), 승인 전 pending, slow_down, 거부, 허용 계정만 토큰, 다른 계정은 토큰 없음, Client ID 없으면 멈춤
+- 실제 배포한 Worker: 사이트 주소에서 부르면 GitHub 응답 전달, 다른 사이트 주소는 403
+- 사이트(개발 서버, 가짜 Worker·GitHub): 코드 `WDJB-MJHT` 표시 → 대기 2번 → 관리자 로그인, 창 닫힘. 다른 계정이면 「이 사이트의 관리자 계정이 아니에요」. 취소하면 더 묻지 않음. 콘솔 오류 0
+- 확인 못 한 것: 실제 GitHub 승인(사용자가 Device Flow를 켠 뒤)
+
 ## 결정 사항
 - (v2 2단계) 휴지통 날짜 기준: 삭제한 날 + 30일째가 마지막 날(「오늘 만료」), 그다음 날부터 자동 삭제
 - (v2 1단계) 소제목 크기를 명세대로 19/15/13pt로 바꿈(예전 22/18/16px). 이미 올린 글의 소제목도 이 크기로 보임
@@ -323,5 +337,5 @@
 ## 남은 일
 - 8단계 실제 계정 연결(사용자): Google Cloud에서 OAuth 클라이언트 ID(웹, 승인된 자바스크립트 원본 = 사이트 주소)를 만들어 `src/config.js`의 `GOOGLE.clientId`에 넣기. 논문 시트 주소를 관리자 화면 「소스 설정」에 넣고 「스냅샷 저장」
 - v2 실제 계정 확인(A-2): 사용자가 저장 → 휴지통 → 복원 / 영구 삭제를 한 번씩 해 보기
-- 9단계 GitHub 로그인: 사용자가 Cloudflare Worker 배포·GitHub App 등록 → Client ID와 Worker 주소를 받아 설정에 넣고 실제 확인
+- 9단계 GitHub 로그인: 사용자가 GitHub App에서 「Enable Device Flow」를 켠 뒤 실제 사이트에서 로그인 확인
 - 9단계 네이버 블로그용 복사: 아직

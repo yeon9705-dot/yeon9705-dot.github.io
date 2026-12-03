@@ -1,5 +1,4 @@
-# 「GitHub로 로그인」 중계 Worker 설정. 이 파일에는 공개돼도 되는 값만 둬요.
-# Client Secret은 여기에 적지 말고 터미널에서: npx wrangler@4 secret put GITHUB_CLIENT_SECRET
+# 「GitHub로 로그인」 중계 Worker 설정 (GitHub 기기 로그인). 비밀값은 없어요. 공개돼도 되는 값만 둬요.
 name = "nurungji-auth"
 main = "src/index.js"
 compatibility_date = "2025-06-01"
@@ -9,5 +8,5 @@ compatibility_date = "2025-06-01"
 GITHUB_CLIENT_ID = "Iv23li1xOfMCyAJR5Klj"
 # 로그인을 허용할 GitHub 계정 하나
 ALLOWED_LOGIN = "yeon9705-dot"
-# 로그인 뒤 돌아갈 수 있는 주소 (정확히 같아야 해요)
-ALLOWED_REDIRECTS = "https://yeon9705-dot.github.io/,http://localhost:5173/"
+# 이 Worker를 부를 수 있는 사이트 주소 (정확히 같아야 해요)
+ALLOWED_ORIGINS = "https://yeon9705-dot.github.io,http://localhost:5173"

@@ -17,7 +17,7 @@ const CSP = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self' data:",
   // 논문 레이더(시트 gviz·Sheets API)와 구글 캘린더 API
-  "connect-src 'self' https://github-contributions-api.jogruber.de https://api.github.com https://docs.google.com https://sheets.googleapis.com https://www.googleapis.com https://accounts.google.com",
+  "connect-src 'self' https://github-contributions-api.jogruber.de https://api.github.com https://nurungji-auth.yeon9705.workers.dev https://docs.google.com https://sheets.googleapis.com https://www.googleapis.com https://accounts.google.com",
 ].join('; ')
 
 function cspPlugin() {

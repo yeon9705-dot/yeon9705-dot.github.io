@@ -1,122 +1,72 @@
-// 「GitHub로 로그인」 중계 Worker (Cloudflare Workers)
-// GitHub는 로그인 마지막 단계(code → 토큰 교환)에 Client Secret이 필요하고, 그 요청을 브라우저에서 받지 않아요.
-// 그 한 단계만 여기서 해요. Secret은 이 Worker에만 있고, 토큰은 저장하지 않아요.
+// 「GitHub로 로그인」 중계 Worker (Cloudflare Workers) — GitHub 기기 로그인(device flow)
+// 기기 로그인은 Client Secret이 필요 없어요. 다만 GitHub의 두 주소가 브라우저 요청(CORS)을 받지 않아서 그 두 번만 여기서 대신 보내요.
+// 이 Worker는 비밀을 갖고 있지 않고, 토큰을 저장하지 않아요.
 //
-//  GET /login?redirect=<사이트 주소>&n=<브라우저 nonce의 SHA-256>
-//    → redirect가 허용 목록에 있으면 GitHub 로그인 화면으로 보냄. state = 서명한 {redirect, n, 만료(10분)}
-//  GET /callback?code&state   (GitHub가 돌려보냄)
-//    → state 서명·만료 확인 → code를 토큰으로 교환 → 허용된 계정인지 확인
-//    → <redirect>#gh_token=…&gh_n=…  (실패면 #gh_error=…). 사이트는 주소창에서 즉시 지우고 nonce를 확인해요.
+//  POST /device/start  → GitHub에 기기 코드 요청 → { user_code, verification_uri, device_code, interval, expires_in }
+//  POST /device/poll   { device_code } → 아직이면 { pending: true, interval }, 끝나면 허용 계정일 때만 { token }
 //
-// 설정 (wrangler.toml [vars]): GITHUB_CLIENT_ID, ALLOWED_LOGIN, ALLOWED_REDIRECTS(쉼표로 구분)
-// 비밀 (wrangler secret): GITHUB_CLIENT_SECRET
+// 설정 (wrangler.toml [vars]): GITHUB_CLIENT_ID, ALLOWED_LOGIN, ALLOWED_ORIGINS(쉼표로 구분)
 
-const STATE_TTL = 10 * 60 * 1000
-const enc = new TextEncoder()
+const UA = 'nurungji-auth'
+const allowedOrigins = (env) => String(env.ALLOWED_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean)
 
-const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-const unb64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
-
-// state 서명 키: Client Secret에서 HKDF로 따로 뽑아요 (비밀을 하나만 관리하려고)
-async function stateKey(env) {
-  const base = await crypto.subtle.importKey('raw', enc.encode(env.GITHUB_CLIENT_SECRET), 'HKDF', false, ['deriveKey'])
-  return crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: enc.encode('nurungji-auth'), info: enc.encode('state-v1') },
-    base, { name: 'HMAC', hash: 'SHA-256', length: 256 }, false, ['sign', 'verify'],
-  )
+function cors(env, req) {
+  const o = req.headers.get('Origin') || ''
+  return allowedOrigins(env).includes(o) ? o : null
+}
+function reply(origin, status, body) {
+  const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', Vary: 'Origin' }
+  if (origin) Object.assign(h, { 'Access-Control-Allow-Origin': origin, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' })
+  return new Response(body == null ? null : JSON.stringify(body), { status, headers: h })
 }
 
-async function signState(env, data) {
-  const body = b64url(enc.encode(JSON.stringify(data)))
-  const sig = await crypto.subtle.sign('HMAC', await stateKey(env), enc.encode(body))
-  return `${body}.${b64url(sig)}`
-}
-
-// 서명이 맞고 만료 전이면 내용을, 아니면 null
-async function readState(env, state, now = Date.now()) {
-  const m = /^([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)$/.exec(state || '')
-  if (!m) return null
-  let ok = false
-  try { ok = await crypto.subtle.verify('HMAC', await stateKey(env), unb64url(m[2]), enc.encode(m[1])) } catch (e) { return null }
-  if (!ok) return null
-  try {
-    const d = JSON.parse(new TextDecoder().decode(unb64url(m[1])))
-    if (!(typeof d.e === 'number' && d.e > now)) return null
-    return d
-  } catch (e) {
-    return null
-  }
-}
-
-const allowed = (env) => String(env.ALLOWED_REDIRECTS || '').split(',').map((s) => s.trim()).filter(Boolean)
-
-const HEADERS = { 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' }
-const text = (status, msg) => new Response(msg, { status, headers: { ...HEADERS, 'Content-Type': 'text/plain; charset=utf-8' } })
-const go = (url) => new Response(null, { status: 302, headers: { ...HEADERS, Location: url } })
-const back = (redirect, params) => go(`${redirect}#${new URLSearchParams(params)}`)
-
-async function login(req, env) {
-  const u = new URL(req.url)
-  const redirect = u.searchParams.get('redirect') || ''
-  const n = u.searchParams.get('n') || ''
-  if (!allowed(env).includes(redirect)) return text(400, '허용되지 않은 주소예요.')
-  if (!/^[A-Za-z0-9_-]{43}$/.test(n)) return text(400, '로그인 요청이 올바르지 않아요.')
-  const state = await signState(env, { r: redirect, n, e: Date.now() + STATE_TTL })
-  const q = new URLSearchParams({ client_id: env.GITHUB_CLIENT_ID, redirect_uri: `${u.origin}/callback`, state })
-  return go(`https://github.com/login/oauth/authorize?${q}`)
-}
-
-async function revoke(env, token) {
-  try {
-    await fetch(`https://api.github.com/applications/${env.GITHUB_CLIENT_ID}/token`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Basic ${btoa(`${env.GITHUB_CLIENT_ID}:${env.GITHUB_CLIENT_SECRET}`)}`,
-        Accept: 'application/vnd.github+json', 'User-Agent': 'nurungji-auth', 'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ access_token: token }),
-    })
-  } catch (e) { /* 실패해도 토큰은 사이트로 가지 않아요 */ }
-}
-
-async function callback(req, env) {
-  const u = new URL(req.url)
-  const st = await readState(env, u.searchParams.get('state'))
-  if (!st || !allowed(env).includes(st.r)) return text(400, '로그인 요청이 만료됐거나 올바르지 않아요. 사이트에서 다시 시도해 주세요.')
-  if (u.searchParams.get('error')) return back(st.r, { gh_error: 'denied' })
-  const code = u.searchParams.get('code')
-  if (!code) return back(st.r, { gh_error: 'nocode' })
-
-  const tr = await fetch('https://github.com/login/oauth/access_token', {
+async function postForm(url, params) {
+  const r = await fetch(url, {
     method: 'POST',
-    headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'User-Agent': 'nurungji-auth' },
-    body: JSON.stringify({ client_id: env.GITHUB_CLIENT_ID, client_secret: env.GITHUB_CLIENT_SECRET, code, redirect_uri: `${u.origin}/callback` }),
+    headers: { Accept: 'application/json', 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': UA },
+    body: new URLSearchParams(params),
   })
-  const tj = tr.ok ? await tr.json().catch(() => ({})) : {}
-  const token = tj.access_token
-  if (!token) return back(st.r, { gh_error: 'exchange' })
+  return r.json().catch(() => ({}))
+}
 
-  const ur = await fetch('https://api.github.com/user', {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'nurungji-auth' },
+async function start(env, origin) {
+  const d = await postForm('https://github.com/login/device/code', { client_id: env.GITHUB_CLIENT_ID })
+  if (!d.device_code) return reply(origin, 502, { error: d.error || 'start_failed' })
+  return reply(origin, 200, {
+    device_code: d.device_code, user_code: d.user_code, verification_uri: d.verification_uri,
+    interval: d.interval || 5, expires_in: d.expires_in || 900,
   })
+}
+
+async function poll(env, origin, req) {
+  let body = {}
+  try { body = await req.json() } catch (e) { /* 아래에서 거부 */ }
+  const code = String(body.device_code || '')
+  if (!/^[A-Za-z0-9_-]{10,100}$/.test(code)) return reply(origin, 400, { error: 'bad_request' })
+  const t = await postForm('https://github.com/login/oauth/access_token', {
+    client_id: env.GITHUB_CLIENT_ID, device_code: code, grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+  })
+  if (t.error === 'authorization_pending') return reply(origin, 200, { pending: true })
+  if (t.error === 'slow_down') return reply(origin, 200, { pending: true, interval: t.interval })
+  if (!t.access_token) return reply(origin, 200, { error: t.error || 'failed' }) // expired_token, access_denied 등
+  const ur = await fetch('https://api.github.com/user', { headers: { Authorization: `Bearer ${t.access_token}`, Accept: 'application/vnd.github+json', 'User-Agent': UA } })
   const user = ur.ok ? await ur.json().catch(() => ({})) : {}
-  if (String(user.login || '').toLowerCase() !== String(env.ALLOWED_LOGIN || '').toLowerCase() || !env.ALLOWED_LOGIN) {
-    await revoke(env, token) // 허용되지 않은 계정의 토큰은 바로 폐기
-    return back(st.r, { gh_error: 'account' })
+  if (!env.ALLOWED_LOGIN || String(user.login || '').toLowerCase() !== String(env.ALLOWED_LOGIN).toLowerCase()) {
+    return reply(origin, 200, { error: 'account' }) // 허용되지 않은 계정의 토큰은 돌려주지 않아요
   }
-  return back(st.r, { gh_token: token, gh_n: st.n })
+  return reply(origin, 200, { token: t.access_token })
 }
 
 export default {
   async fetch(req, env) {
-    if (req.method !== 'GET') return text(405, 'GET만 받아요.')
-    if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) return text(500, 'Worker 설정이 끝나지 않았어요.')
+    const origin = cors(env, req)
     const { pathname } = new URL(req.url)
-    if (pathname === '/login') return login(req, env)
-    if (pathname === '/callback') return callback(req, env)
-    return text(404, '없는 주소예요.')
+    if (!origin) return reply(null, 403, { error: 'origin' }) // 이 사이트에서 온 요청만
+    if (req.method === 'OPTIONS') return reply(origin, 204, null)
+    if (req.method !== 'POST') return reply(origin, 405, { error: 'method' })
+    if (!env.GITHUB_CLIENT_ID) return reply(origin, 500, { error: 'config' })
+    if (pathname === '/device/start') return start(env, origin)
+    if (pathname === '/device/poll') return poll(env, origin, req)
+    return reply(origin, 404, { error: 'not_found' })
   },
 }
-
-// 시험용
-export const _test = { signState, readState }
