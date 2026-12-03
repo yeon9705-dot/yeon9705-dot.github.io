@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import Modal from './Modal.jsx'
-import { login } from '../lib/admin.js'
+import { login, oauthEnabled, startOAuth } from '../lib/admin.js'
 import { PUBLIC_REPO, PRIVATE_REPO } from '../lib/github.js'
 import { toast } from './ui.jsx'
 
@@ -26,6 +26,14 @@ export default function AdminLogin({ onClose }) {
   return (
     <Modal title="관리자 로그인" onClose={onClose}>
       <form onSubmit={submit} className="form">
+        {oauthEnabled() && (
+          <>
+            <button type="button" className="btn primary block" disabled={busy} onClick={() => { setBusy(true); startOAuth(remember).catch(() => { setBusy(false); setErr('로그인을 시작하지 못했어요.') }) }} aria-label="GitHub로 로그인">
+              GitHub로 로그인
+            </button>
+            <p className="login-or muted small-text">또는 토큰을 직접 넣기</p>
+          </>
+        )}
         <p className="muted small-text">
           GitHub Fine-grained 토큰을 넣어 주세요. 저장소는 <code>{PUBLIC_REPO}</code>와 <code>{PRIVATE_REPO}</code> 두 개만,
           권한은 Contents 읽기·쓰기만 주면 돼요. 토큰은 이 브라우저에만 남고 어디에도 보내지 않아요(GitHub 확인 요청 제외).
